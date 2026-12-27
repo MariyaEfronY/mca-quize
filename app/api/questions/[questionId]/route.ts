@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Types, type Model } from "mongoose";
+import { Types } from "mongoose";
 import { z } from "zod";
 
 import connectDB from "@/lib/mongodb";
@@ -34,19 +34,7 @@ type RouteContext = {
   }>;
 };
 
-// ==========================================
-// QUESTION MODELS
-// ==========================================
-
-const questionModels: Record<number, Model<any>> = {
-  1: Round1Question,
-  2: Round2Question,
-  3: Round3Question,
-};
-
-function getQuestionModel(roundNumber: number): Model<any> | null {
-  return questionModels[roundNumber] ?? null;
-}
+type RoundNumber = 1 | 2 | 3;
 
 // ==========================================
 // CONTENT VALIDATION
@@ -55,9 +43,7 @@ function getQuestionModel(roundNumber: number): Model<any> | null {
 const questionContentSchema = z
   .object({
     type: z.enum(["text", "image", "text_image"]),
-
     text: z.string().max(2000).optional().default(""),
-
     image: mediaSchema.nullable().optional().default(null),
   })
   .superRefine((content, ctx) => {
@@ -75,11 +61,8 @@ const questionContentSchema = z
 
 const questionOptionSchema = z.object({
   optionKey: z.enum(["A", "B", "C", "D"]),
-
   type: z.enum(["text", "image", "text_image"]),
-
   text: z.string().max(2000).optional().default(""),
-
   image: mediaSchema.nullable().optional().default(null),
 });
 
@@ -121,18 +104,20 @@ const updateQuestionSchema = z
   })
   .strict();
 
+type UpdateQuestionData = z.infer<typeof updateQuestionSchema>;
+
 // ==========================================
 // SHARED EVENT / ROUND VALIDATION
 // ==========================================
 
-async function checkEventAndRound(eventId: string, roundNumber: number) {
+async function checkEventAndRound(eventId: string, roundNumber: RoundNumber) {
   await requireEventAccess(eventId);
 
   const event = await Event.findById(eventId).lean();
 
   if (!event) {
     return {
-      success: false,
+      success: false as const,
       status: 404,
       message: "Event not found.",
     };
@@ -140,7 +125,7 @@ async function checkEventAndRound(eventId: string, roundNumber: number) {
 
   if (event.status !== "draft") {
     return {
-      success: false,
+      success: false as const,
       status: 409,
       message: "Event is not editable.",
     };
@@ -153,7 +138,7 @@ async function checkEventAndRound(eventId: string, roundNumber: number) {
 
   if (!round) {
     return {
-      success: false,
+      success: false as const,
       status: 404,
       message: "Round configuration not found.",
     };
@@ -161,17 +146,181 @@ async function checkEventAndRound(eventId: string, roundNumber: number) {
 
   if (!["draft", "configured"].includes(round.status)) {
     return {
-      success: false,
+      success: false as const,
       status: 409,
       message: "Published rounds cannot be modified.",
     };
   }
 
   return {
-    success: true,
+    success: true as const,
     status: 200,
     message: "Event and round validated.",
   };
+}
+
+// ==========================================
+// FIND QUESTION BY ROUND
+// ==========================================
+
+async function findQuestionByRound(
+  roundNumber: RoundNumber,
+  questionId: string,
+  eventId: string,
+) {
+  const filter = {
+    _id: questionId,
+    eventId,
+  };
+
+  switch (roundNumber) {
+    case 1:
+      return Round1Question.findOne(filter).lean().exec();
+
+    case 2:
+      return Round2Question.findOne(filter).lean().exec();
+
+    case 3:
+      return Round3Question.findOne(filter).lean().exec();
+  }
+}
+
+// ==========================================
+// CHECK DUPLICATE QUESTION NUMBER
+// ==========================================
+
+async function hasDuplicateQuestionNumber(
+  roundNumber: RoundNumber,
+  questionId: string,
+  eventId: string,
+  questionNumber: number,
+): Promise<boolean> {
+  const filter = {
+    eventId,
+    questionNumber,
+    _id: {
+      $ne: new Types.ObjectId(questionId),
+    },
+  };
+
+  switch (roundNumber) {
+    case 1:
+      return Boolean(await Round1Question.findOne(filter).lean().exec());
+
+    case 2:
+      return Boolean(await Round2Question.findOne(filter).lean().exec());
+
+    case 3:
+      return Boolean(await Round3Question.findOne(filter).lean().exec());
+  }
+}
+
+// ==========================================
+// UPDATE QUESTION BY ROUND
+// ==========================================
+
+async function updateQuestionByRound(
+  roundNumber: RoundNumber,
+  questionId: string,
+  data: UpdateQuestionData,
+) {
+  const filter = {
+    _id: questionId,
+    eventId: data.eventId,
+  };
+
+  switch (roundNumber) {
+    case 1: {
+      const question = await Round1Question.findOne(filter);
+
+      if (!question) return null;
+
+      question.questionNumber = data.questionNumber;
+      question.question = data.question as IQuestionContent;
+      question.options = data.options as IQuestionOption[];
+      question.correctOption = data.correctOption;
+      question.expectedAnswer = data.expectedAnswer;
+      question.marks = data.marks;
+      question.status = data.status;
+
+      await question.save();
+
+      return question;
+    }
+
+    case 2: {
+      const question = await Round2Question.findOne(filter);
+
+      if (!question) return null;
+
+      question.questionNumber = data.questionNumber;
+      question.question = data.question as IQuestionContent;
+      question.options = data.options as IQuestionOption[];
+      question.correctOption = data.correctOption;
+      question.expectedAnswer = data.expectedAnswer;
+      question.marks = data.marks;
+      question.status = data.status;
+
+      await question.save();
+
+      return question;
+    }
+
+    case 3: {
+      const question = await Round3Question.findOne(filter);
+
+      if (!question) return null;
+
+      question.questionNumber = data.questionNumber;
+      question.question = data.question as IQuestionContent;
+      question.options = data.options as IQuestionOption[];
+      question.correctOption = data.correctOption;
+      question.expectedAnswer = data.expectedAnswer;
+      question.marks = data.marks;
+      question.status = data.status;
+
+      await question.save();
+
+      return question;
+    }
+  }
+}
+
+// ==========================================
+// ARCHIVE QUESTION BY ROUND
+// ==========================================
+
+async function archiveQuestionByRound(
+  roundNumber: RoundNumber,
+  questionId: string,
+  eventId: string,
+) {
+  const filter = {
+    _id: questionId,
+    eventId,
+  };
+
+  const update = {
+    $set: {
+      status: "archived" as const,
+    },
+  };
+
+  const options = {
+    new: true,
+    runValidators: true,
+  };
+
+  switch (roundNumber) {
+    case 1:
+      return Round1Question.findOneAndUpdate(filter, update, options).exec();
+
+    case 2:
+      return Round2Question.findOneAndUpdate(filter, update, options).exec();
+
+    case 3:
+      return Round3Question.findOneAndUpdate(filter, update, options).exec();
+  }
 }
 
 // ==========================================
@@ -214,22 +363,11 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
 
     await requireEventAccess(eventId);
 
-    const QuestionModel = getQuestionModel(roundNumber);
-
-    if (!QuestionModel) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Invalid round number.",
-        },
-        { status: 400 },
-      );
-    }
-
-    const question = await QuestionModel.findOne({
-      _id: questionId,
+    const question = await findQuestionByRound(
+      roundNumber,
+      questionId,
       eventId,
-    }).lean();
+    );
 
     if (!question) {
       return NextResponse.json(
@@ -285,11 +423,7 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       );
     }
 
-    // Parse request body.
-
-    const body = await request.json();
-
-    // Validate nested question structure.
+    const body: unknown = await request.json();
 
     const validation = updateQuestionSchema.safeParse(body);
 
@@ -306,8 +440,6 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
 
     const data = validation.data;
 
-    // Verify event access and edit permissions.
-
     const permission = await checkEventAndRound(data.eventId, data.roundNumber);
 
     if (!permission.success) {
@@ -320,46 +452,12 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       );
     }
 
-    // Select round-specific collection.
-
-    const QuestionModel = getQuestionModel(data.roundNumber);
-
-    if (!QuestionModel) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Invalid round number.",
-        },
-        { status: 400 },
-      );
-    }
-
-    // Find existing question.
-
-    const existingQuestion = await QuestionModel.findOne({
-      _id: questionId,
-      eventId: data.eventId,
-    });
-
-    if (!existingQuestion) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Question not found.",
-        },
-        { status: 404 },
-      );
-    }
-
-    // Check duplicate question number.
-
-    const duplicateQuestion = await QuestionModel.findOne({
-      eventId: data.eventId,
-      questionNumber: data.questionNumber,
-      _id: {
-        $ne: new Types.ObjectId(questionId),
-      },
-    }).lean();
+    const duplicateQuestion = await hasDuplicateQuestionNumber(
+      data.roundNumber,
+      questionId,
+      data.eventId,
+      data.questionNumber,
+    );
 
     if (duplicateQuestion) {
       return NextResponse.json(
@@ -371,25 +469,21 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       );
     }
 
-    // Update nested question data.
+    const existingQuestion = await updateQuestionByRound(
+      data.roundNumber,
+      questionId,
+      data,
+    );
 
-    existingQuestion.questionNumber = data.questionNumber;
-
-    existingQuestion.question = data.question;
-
-    existingQuestion.options = data.options;
-
-    existingQuestion.correctOption = data.correctOption;
-
-    existingQuestion.expectedAnswer = data.expectedAnswer;
-
-    existingQuestion.marks = data.marks;
-
-    existingQuestion.status = data.status;
-
-    // Save with Mongoose schema validation.
-
-    await existingQuestion.save();
+    if (!existingQuestion) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Question not found.",
+        },
+        { status: 404 },
+      );
+    }
 
     return NextResponse.json(
       {
@@ -451,8 +545,6 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
       );
     }
 
-    // Verify event and round permissions.
-
     const permission = await checkEventAndRound(eventId, roundNumber);
 
     if (!permission.success) {
@@ -465,34 +557,10 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
       );
     }
 
-    const QuestionModel = getQuestionModel(roundNumber);
-
-    if (!QuestionModel) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Invalid round number.",
-        },
-        { status: 400 },
-      );
-    }
-
-    // Archive instead of permanently deleting.
-
-    const question = await QuestionModel.findOneAndUpdate(
-      {
-        _id: questionId,
-        eventId,
-      },
-      {
-        $set: {
-          status: "archived",
-        },
-      },
-      {
-        new: true,
-        runValidators: true,
-      },
+    const question = await archiveQuestionByRound(
+      roundNumber,
+      questionId,
+      eventId,
     );
 
     if (!question) {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Model } from "mongoose";
+import mongoose from "mongoose";
 
 import connectDB from "@/lib/mongodb";
 
@@ -10,12 +10,14 @@ import Round2Question from "@/models/Round2Question";
 import Round3Question from "@/models/Round3Question";
 
 import { verifyProjectorToken } from "@/lib/projector-auth";
-
 import { parseRoundNumber } from "@/lib/round-types";
-
 import { getRemainingSeconds } from "@/lib/live-session-service";
-
 import { formatProjectorQuestion } from "@/lib/projector-response";
+
+import type {
+  IQuestionContent,
+  IQuestionOption,
+} from "@/models/QuestionCommon";
 
 type Context = {
   params: Promise<{
@@ -23,19 +25,47 @@ type Context = {
   }>;
 };
 
-// Common Mongoose model type.
-const questionModels: Record<string, Model<any>> = {
-  Round1Question,
-  Round2Question,
-  Round3Question,
-};
+interface RawQuestion {
+  _id: mongoose.Types.ObjectId;
+  eventId: mongoose.Types.ObjectId;
+  questionNumber: number;
+  question: IQuestionContent;
+  options: IQuestionOption[];
+  correctOption: "A" | "B" | "C" | "D";
+  expectedAnswer: string;
+  marks: number;
+}
+
+async function getProjectorQuestion(
+  modelName: string,
+  questionId: mongoose.Types.ObjectId,
+  eventId: mongoose.Types.ObjectId,
+): Promise<RawQuestion | null> {
+  const filter = {
+    _id: questionId,
+    eventId,
+  };
+
+  switch (modelName) {
+    case "Round1Question":
+      return Round1Question.findOne(filter).lean<RawQuestion>().exec();
+
+    case "Round2Question":
+      return Round2Question.findOne(filter).lean<RawQuestion>().exec();
+
+    case "Round3Question":
+      return Round3Question.findOne(filter).lean<RawQuestion>().exec();
+
+    default:
+      return null;
+  }
+}
 
 export async function GET(request: NextRequest, context: Context) {
   try {
     await connectDB();
 
     const { roundNumber: rawRound } = await context.params;
-
     const roundNumber = parseRoundNumber(rawRound);
 
     if (roundNumber === null) {
@@ -48,6 +78,7 @@ export async function GET(request: NextRequest, context: Context) {
       );
     }
 
+    // Projector authentication.
     const authorization = request.headers.get("authorization");
 
     if (!authorization?.startsWith("Bearer ")) {
@@ -61,7 +92,6 @@ export async function GET(request: NextRequest, context: Context) {
     }
 
     const token = authorization.slice(7);
-
     const projector = await verifyProjectorToken(token);
 
     if (!projector || projector.roundNumber !== roundNumber) {
@@ -74,12 +104,29 @@ export async function GET(request: NextRequest, context: Context) {
       );
     }
 
+    // Validate event ID before querying MongoDB.
+    const eventId = String(projector.eventId);
+
+    if (!mongoose.Types.ObjectId.isValid(eventId)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid projector event",
+        },
+        { status: 400 },
+      );
+    }
+
+    const eventObjectId = new mongoose.Types.ObjectId(eventId);
+
+    // Retrieve live session.
     const session = await LiveSession.findOne({
-      eventId: projector.eventId,
+      eventId: eventObjectId,
       roundNumber,
     })
       .populate("currentTeamId", "teamName teamCode")
-      .lean();
+      .lean()
+      .exec();
 
     if (!session) {
       return NextResponse.json({
@@ -91,10 +138,11 @@ export async function GET(request: NextRequest, context: Context) {
 
     let question = null;
 
+    // Retrieve current question.
     if (session.currentQuestionId) {
       const modelName = session.questionModel;
 
-      if (!modelName || !questionModels[modelName]) {
+      if (!modelName) {
         return NextResponse.json(
           {
             success: false,
@@ -104,22 +152,33 @@ export async function GET(request: NextRequest, context: Context) {
         );
       }
 
-      const QuestionModel = questionModels[modelName];
+      const questionId = String(session.currentQuestionId);
 
-      if (!QuestionModel) {
+      if (!mongoose.Types.ObjectId.isValid(questionId)) {
         return NextResponse.json(
           {
             success: false,
-            message: "Invalid question model",
+            message: "Invalid question ID",
           },
           { status: 400 },
         );
       }
 
-      const rawQuestion = await QuestionModel.findOne({
-        _id: session.currentQuestionId,
-        eventId: projector.eventId,
-      }).lean();
+      const rawQuestion = await getProjectorQuestion(
+        modelName,
+        new mongoose.Types.ObjectId(questionId),
+        eventObjectId,
+      );
+
+      if (!rawQuestion) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Question not found",
+          },
+          { status: 404 },
+        );
+      }
 
       question = formatProjectorQuestion(
         rawQuestion,
@@ -133,28 +192,20 @@ export async function GET(request: NextRequest, context: Context) {
     return NextResponse.json(
       {
         success: true,
-
         active: true,
 
         session: {
           roundNumber: session.roundNumber,
-
           team: session.currentTeamId,
-
           status: session.status,
-
           currentQuestionSequence: session.currentQuestionSequence,
-
           answerRevealed: session.answerRevealed,
 
           timer: {
             durationSeconds: session.timer.durationSeconds,
-
             remainingSeconds,
-
             isActive: session.timer.isActive,
-
-            isExpired: remainingSeconds <= 0,
+            isExpired: session.timer.isActive && remainingSeconds <= 0,
           },
         },
 

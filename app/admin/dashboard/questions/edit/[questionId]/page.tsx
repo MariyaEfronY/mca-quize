@@ -156,7 +156,11 @@ export default function EditQuestionPage() {
     }, [eventId, questionId, roundNumber]);
 
     useEffect(() => {
-        loadQuestion();
+        const timer = window.setTimeout(() => {
+            void loadQuestion();
+        }, 0);
+
+        return () => window.clearTimeout(timer);
     }, [loadQuestion]);
 
     const updateQuestionContent = (

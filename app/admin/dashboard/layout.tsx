@@ -1,7 +1,6 @@
-
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -136,7 +135,15 @@ function DashboardShell({
     const router = useRouter();
     const pathname = usePathname();
 
-    const [mobileMenu, setMobileMenu] = useState(false);
+    const [menuState, setMenuState] = useState<{
+        open: boolean;
+        pathname: string;
+    }>({
+        open: false,
+        pathname,
+    });
+
+    const mobileMenu = menuState.open && menuState.pathname === pathname;
 
     useEffect(() => {
         if (!loading && !admin) {
@@ -145,12 +152,43 @@ function DashboardShell({
     }, [admin, loading, router]);
 
     useEffect(() => {
-        setMobileMenu(false);
-    }, [pathname]);
+        if (!mobileMenu) return;
+
+        function onKeyDown(e: KeyboardEvent) {
+            if (e.key === "Escape") {
+                setMenuState({ open: false, pathname });
+            }
+        }
+
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [mobileMenu, pathname]);
+
+    const visibleNavigation = useMemo(
+        () =>
+            navigation.filter(
+                (group) =>
+                    !group.superAdminOnly || admin?.role === "super_admin"
+            ),
+        [admin?.role]
+    );
+
+    const currentPage = useMemo(
+        () =>
+            navigation
+                .flatMap((group) => group.items)
+                .find(
+                    (item) =>
+                        pathname === item.href ||
+                        (item.href !== "/admin/dashboard" &&
+                            pathname.startsWith(item.href + "/"))
+                ),
+        [pathname]
+    );
 
     if (loading || !admin) {
         return (
-            <div className="flex min-h-screen items-center justify-center bg-slate-50">
+            <div className="flex min-h-dvh items-center justify-center bg-slate-50 text-slate-900 [color-scheme:light]">
                 <div className="text-center">
                     <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-emerald-500 border-t-transparent" />
                     <p className="mt-4 text-sm text-slate-500">
@@ -161,87 +199,90 @@ function DashboardShell({
         );
     }
 
-    const visibleNavigation = navigation.filter(
-        (group) =>
-            !group.superAdminOnly || admin.role === "super_admin"
-    );
-
-    const currentPage = navigation
-        .flatMap((group) => group.items)
-        .find(
-            (item) =>
-                pathname === item.href ||
-                pathname.startsWith(item.href + "/")
-        );
-
     return (
-        <div className="min-h-screen bg-[#f7f9fc]">
+        <div className="min-h-dvh bg-[#f7f9fc] text-slate-900 [color-scheme:light]">
 
             {/* Mobile Header */}
-            <header className="fixed inset-x-0 top-0 z-40 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-5 lg:hidden">
+            <header className="fixed inset-x-0 top-0 z-40 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur lg:hidden">
+                <div className="flex min-w-0 items-center gap-2.5">
+                    <Link
+                        href="/admin/dashboard"
+                        onClick={() => setMenuState({ open: false, pathname })}
+                        className="flex shrink-0 items-center gap-2 font-black tracking-wide text-slate-900"
+                    >
+                        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#101c2e] text-sm font-black text-emerald-400">
+                            B
+                        </span>
+                        <span>
+                            BOOTFETE <span className="text-emerald-600">2K27</span>
+                        </span>
+                    </Link>
 
-                <Link
-                    href="/admin/dashboard"
-                    className="font-black tracking-wide text-slate-900"
-                >
-                    BOOTFETE{" "}
-                    <span className="text-emerald-600">2K27</span>
-                </Link>
+                    {currentPage && (
+                        <span className="truncate rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                            {currentPage.label}
+                        </span>
+                    )}
+                </div>
 
                 <button
-                    onClick={() => setMobileMenu(!mobileMenu)}
+                    type="button"
+                    onClick={() =>
+                        setMenuState({ open: !mobileMenu, pathname })
+                    }
                     aria-label="Toggle navigation"
                     aria-expanded={mobileMenu}
-                    className="rounded-lg p-2 text-slate-700 hover:bg-slate-100"
+                    className="shrink-0 rounded-xl border border-slate-200 bg-white p-2 text-slate-700 transition hover:bg-slate-50"
                 >
-                    {mobileMenu ? <X size={22} /> : <Menu size={22} />}
+                    {mobileMenu ? <X size={20} /> : <Menu size={20} />}
                 </button>
             </header>
 
             {/* Sidebar */}
             <aside
-                className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-[#101c2e] text-white transition-transform duration-300 lg:translate-x-0 ${mobileMenu ? "translate-x-0" : "-translate-x-full"
+                className={`fixed inset-y-0 left-0 z-50 flex h-dvh w-72 max-w-[85vw] flex-col bg-[#101c2e] text-white shadow-2xl transition-transform duration-300 lg:w-64 lg:translate-x-0 lg:shadow-none ${mobileMenu ? "translate-x-0" : "-translate-x-full"
                     }`}
             >
 
                 {/* Branding */}
-                <Link
-                    href="/admin/dashboard"
-                    className="flex h-20 shrink-0 items-center gap-3 border-b border-white/10 px-6"
-                >
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-400 text-lg font-black text-[#101c2e]">
-                        B
-                    </div>
+                <div className="flex h-20 shrink-0 items-center justify-between border-b border-white/10 px-5">
+                    <Link
+                        href="/admin/dashboard"
+                        onClick={() => setMenuState({ open: false, pathname })}
+                        className="flex items-center gap-3"
+                    >
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-400 text-lg font-black text-[#101c2e]">
+                            B
+                        </div>
 
-                    <div>
-                        <h1 className="text-lg font-black tracking-wide">
-                            BOOTFETE
-                        </h1>
+                        <div>
+                            <h1 className="text-lg font-black tracking-wide">
+                                BOOTFETE
+                            </h1>
 
-                        <p className="text-[10px] tracking-[0.3em] text-emerald-400">
-                            2K27 PORTAL
-                        </p>
-                    </div>
+                            <p className="text-[10px] tracking-[0.3em] text-emerald-400">
+                                2K27 PORTAL
+                            </p>
+                        </div>
+                    </Link>
 
                     <button
-                        onClick={(event) => {
-                            event.preventDefault();
-                            setMobileMenu(false);
-                        }}
-                        className="ml-auto text-slate-400 lg:hidden"
+                        type="button"
+                        onClick={() => setMenuState({ open: false, pathname })}
+                        className="rounded-lg p-2 text-slate-400 transition hover:bg-white/10 hover:text-white lg:hidden"
                         aria-label="Close navigation"
                     >
                         <X size={20} />
                     </button>
-                </Link>
+                </div>
 
                 {/* Navigation */}
-                <nav className="flex-1 overflow-y-auto px-4 py-6">
+                <nav className="flex-1 overflow-y-auto overscroll-contain px-4 py-5">
 
                     {visibleNavigation.map((group) => (
-                        <div key={group.title} className="mb-8">
+                        <div key={group.title} className="mb-7">
 
-                            <p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">
+                            <p className="mb-2.5 px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">
                                 {group.title}
                             </p>
 
@@ -259,21 +300,26 @@ function DashboardShell({
                                         <Link
                                             key={item.href}
                                             href={item.href}
-                                            onClick={() => setMobileMenu(false)}
+                                            onClick={() =>
+                                                setMenuState({
+                                                    open: false,
+                                                    pathname: item.href,
+                                                })
+                                            }
                                             aria-current={active ? "page" : undefined}
-                                            className={`group flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium transition ${active
-                                                ? "bg-emerald-500 text-white shadow-lg shadow-emerald-900/20"
-                                                : "text-slate-400 hover:bg-white/5 hover:text-white"
+                                            className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${active
+                                                    ? "bg-emerald-500 text-white shadow-lg shadow-emerald-950/30"
+                                                    : "text-slate-300 hover:bg-white/5 hover:text-white"
                                                 }`}
                                         >
-                                            <Icon size={18} />
+                                            <Icon size={18} className="shrink-0" />
 
-                                            <span className="flex-1">
+                                            <span className="flex-1 truncate">
                                                 {item.label}
                                             </span>
 
                                             {active && (
-                                                <ChevronRight size={16} />
+                                                <ChevronRight size={16} className="shrink-0" />
                                             )}
                                         </Link>
                                     );
@@ -288,14 +334,14 @@ function DashboardShell({
                 {/* User Information */}
                 <div className="shrink-0 border-t border-white/10 p-4">
 
-                    <div className="mb-4 flex items-center gap-3 rounded-xl bg-white/5 p-3">
+                    <div className="mb-3 flex items-center gap-3 rounded-xl bg-white/5 p-3">
 
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
                             <ShieldCheck size={18} />
                         </div>
 
                         <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold">
+                            <p className="truncate text-sm font-semibold text-white">
                                 {admin.name}
                             </p>
 
@@ -309,8 +355,9 @@ function DashboardShell({
                     </div>
 
                     <button
-                        onClick={logout}
-                        className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium text-red-300 transition hover:bg-red-500/10"
+                        type="button"
+                        onClick={() => void logout()}
+                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-red-300 transition hover:bg-red-500/10"
                     >
                         <LogOut size={18} />
                         Sign out
@@ -322,19 +369,20 @@ function DashboardShell({
             {/* Mobile Backdrop */}
             {mobileMenu && (
                 <button
+                    type="button"
                     aria-label="Close navigation overlay"
-                    onClick={() => setMobileMenu(false)}
-                    className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+                    onClick={() => setMenuState({ open: false, pathname })}
+                    className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-[1px] lg:hidden"
                 />
             )}
 
             {/* Main Workspace */}
-            <main className="min-h-screen pt-16 lg:ml-64 lg:pt-0">
+            <main className="min-h-dvh pt-16 lg:ml-64 lg:pt-0">
 
                 {/* Desktop Header */}
                 <header className="sticky top-0 z-30 hidden h-20 items-center justify-between border-b border-slate-200 bg-white/95 px-8 backdrop-blur lg:flex">
 
-                    <div>
+                    <div className="min-w-0">
                         <div className="flex items-center gap-2 text-xs text-slate-400">
                             <span>BOOTFETE 2K27</span>
                             <ChevronRight size={13} />
@@ -343,19 +391,19 @@ function DashboardShell({
                             {currentPage && (
                                 <>
                                     <ChevronRight size={13} />
-                                    <span className="font-semibold text-emerald-600">
+                                    <span className="truncate font-semibold text-emerald-600">
                                         {currentPage.label}
                                     </span>
                                 </>
                             )}
                         </div>
 
-                        <p className="mt-1 text-sm font-semibold text-slate-700">
-                            Competition Management
+                        <p className="mt-1 truncate text-sm font-semibold text-slate-700">
+                            {currentPage?.label || "Competition Management"}
                         </p>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex shrink-0 items-center gap-3">
 
                         <div className="text-right">
                             <p className="text-sm font-semibold text-slate-800">
@@ -375,7 +423,7 @@ function DashboardShell({
                 </header>
 
                 {/* Page Content */}
-                <div className="p-5 sm:p-8">
+                <div className="mx-auto w-full max-w-[1600px] px-4 py-5 sm:px-6 sm:py-7 lg:px-8">
                     {children}
                 </div>
 

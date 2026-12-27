@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import mongoose, { Model } from "mongoose";
+import mongoose from "mongoose";
 
 import connectDB from "@/lib/mongodb";
 import { requireEventAccess } from "@/lib/auth";
 
-import LiveSession, { LiveQuestionModel } from "@/models/LiveSession";
+import LiveSession from "@/models/LiveSession";
 
 import { getRemainingSeconds } from "@/lib/live-session-service";
 import { parseRoundNumber } from "@/lib/round-types";
@@ -19,32 +19,103 @@ type Context = {
   }>;
 };
 
+interface QuestionMediaRecord {
+  s3Key: string;
+  contentType: string;
+  fileName: string;
+  fileSize: number;
+}
+
+interface QuestionContentRecord {
+  type: "text" | "image" | "text_image";
+  text?: string;
+  image?: QuestionMediaRecord | null;
+}
+
+interface QuestionOptionRecord extends QuestionContentRecord {
+  optionKey: "A" | "B" | "C" | "D";
+}
+
+interface LiveQuestionRecord {
+  _id: mongoose.Types.ObjectId;
+  questionNumber: number;
+  question: QuestionContentRecord;
+  options: QuestionOptionRecord[];
+  correctOption?: "A" | "B" | "C" | "D";
+  expectedAnswer?: string;
+  marks: number;
+}
+
+interface ProjectorOption {
+  label: string;
+  type: "text" | "image" | "text_image";
+  text: string | null;
+  media: QuestionMediaRecord | null;
+}
+
 interface ProjectorQuestion {
   _id: string;
   questionNumber: number;
-  questionType: string;
-  text?: string;
-  media?: unknown;
-  options?: unknown;
+  questionType: "text" | "image" | "text_image";
+  text: string | null;
+  media: QuestionMediaRecord | null;
+  options?: ProjectorOption[];
   marks: number;
-
-  // Only populated after organizer reveals the answer.
   correctOption?: string;
   expectedAnswer?: string;
 }
 
-const questionModels: Record<string, Model<any>> = {
-  Round1Question,
-  Round2Question,
-  Round3Question,
-};
+async function getLiveQuestion(
+  modelName: string,
+  questionId: mongoose.Types.ObjectId,
+  eventId: mongoose.Types.ObjectId,
+): Promise<LiveQuestionRecord | null> {
+  const filter = {
+    _id: questionId,
+    eventId,
+  };
+
+  switch (modelName) {
+    case "Round1Question":
+      return Round1Question.findOne(filter).lean<LiveQuestionRecord>().exec();
+
+    case "Round2Question":
+      return Round2Question.findOne(filter).lean<LiveQuestionRecord>().exec();
+
+    case "Round3Question":
+      return Round3Question.findOne(filter).lean<LiveQuestionRecord>().exec();
+
+    default:
+      return null;
+  }
+}
+
+function formatQuestionContent(content: QuestionContentRecord): {
+  questionType: QuestionContentRecord["type"];
+  text: string | null;
+  media: QuestionMediaRecord | null;
+} {
+  return {
+    questionType: content.type,
+    text: content.text ?? null,
+    media: content.image ?? null,
+  };
+}
+
+function formatOptions(options: QuestionOptionRecord[]): ProjectorOption[] {
+  return options.map((option) => ({
+    label: option.optionKey,
+    type: option.type,
+    text: option.text ?? null,
+    media: option.image ?? null,
+  }));
+}
 
 export async function GET(request: NextRequest, context: Context) {
   try {
     await connectDB();
 
     const { roundNumber: rawRound } = await context.params;
-
     const roundNumber = parseRoundNumber(rawRound);
 
     const eventId = new URL(request.url).searchParams.get("eventId");
@@ -61,12 +132,15 @@ export async function GET(request: NextRequest, context: Context) {
 
     await requireEventAccess(eventId);
 
+    const eventObjectId = new mongoose.Types.ObjectId(eventId);
+
     const session = await LiveSession.findOne({
-      eventId,
+      eventId: eventObjectId,
       roundNumber,
     })
       .populate("currentTeamId", "teamName teamCode")
-      .lean();
+      .lean()
+      .exec();
 
     if (!session) {
       return NextResponse.json({
@@ -79,49 +153,39 @@ export async function GET(request: NextRequest, context: Context) {
     let question: ProjectorQuestion | null = null;
 
     if (session.currentQuestionId && session.questionModel) {
-      const Model = questionModels[session.questionModel];
+      const rawQuestion = await getLiveQuestion(
+        session.questionModel,
+        new mongoose.Types.ObjectId(String(session.currentQuestionId)),
+        eventObjectId,
+      );
 
-      if (Model) {
-        const rawQuestion = await Model.findOne({
-          _id: session.currentQuestionId,
-          eventId,
-        }).lean();
+      if (rawQuestion) {
+        const content = formatQuestionContent(rawQuestion.question);
 
-        if (rawQuestion) {
-          const q = rawQuestion as any;
+        question = {
+          _id: String(rawQuestion._id),
+          questionNumber: rawQuestion.questionNumber,
+          questionType: content.questionType,
+          text: content.text,
+          media: content.media,
+          marks: rawQuestion.marks,
+        };
 
-          question = {
-            _id: String(q._id),
-            questionNumber: q.questionNumber,
-            questionType: q.questionType,
-            text: q.text,
-            media: q.media,
-            marks: q.marks,
-          };
+        if (roundNumber === 1) {
+          question.options = formatOptions(rawQuestion.options);
 
-          // Round 1: Visual quiz
-          if (roundNumber === 1) {
-            question.options = q.options;
-
-            if (session.answerRevealed) {
-              question.correctOption = q.correctOption;
-            }
+          if (session.answerRevealed) {
+            question.correctOption = rawQuestion.correctOption;
           }
-
-          // Round 2: Rapid fire
-          else if (roundNumber === 2) {
-            if (session.answerRevealed) {
-              question.expectedAnswer = q.expectedAnswer;
-            }
+        } else if (roundNumber === 2) {
+          if (session.answerRevealed) {
+            question.expectedAnswer = rawQuestion.expectedAnswer;
           }
+        } else if (roundNumber === 3) {
+          question.options = formatOptions(rawQuestion.options);
 
-          // Round 3: Flexible question format
-          else if (roundNumber === 3) {
-            question.options = q.options;
-
-            if (session.answerRevealed) {
-              question.expectedAnswer = q.expectedAnswer;
-            }
+          if (session.answerRevealed) {
+            question.expectedAnswer = rawQuestion.expectedAnswer;
           }
         }
       }
@@ -137,9 +201,7 @@ export async function GET(request: NextRequest, context: Context) {
         eventId: session.eventId,
         roundNumber: session.roundNumber,
         currentTeam: session.currentTeamId,
-
         currentQuestionSequence: session.currentQuestionSequence,
-
         status: session.status,
         answerRevealed: session.answerRevealed,
 

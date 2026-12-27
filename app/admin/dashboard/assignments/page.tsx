@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
     ClipboardList,
     Users,
@@ -28,7 +28,7 @@ import {
 type RoundNumber = 1 | 2 | 3;
 
 const inputClass =
-    "w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100";
+    "w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 [color-scheme:light] outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100";
 
 export default function AssignmentsPage() {
     const [events, setEvents] = useState<EventData[]>([]);
@@ -51,57 +51,97 @@ export default function AssignmentsPage() {
     const [success, setSuccess] = useState("");
 
     useEffect(() => {
+        let cancelled = false;
+
         async function loadEvents() {
             try {
                 const response = await getEvents();
-                setEvents(response.events ?? []);
+                if (cancelled) return;
 
-                if (response.events?.length) {
-                    setEventId(response.events[0]._id);
+                const availableEvents = response.events ?? [];
+                setEvents(availableEvents);
+
+                if (availableEvents.length) {
+                    setEventId(availableEvents[0]._id);
+                } else {
+                    setLoading(false);
                 }
             } catch (err) {
+                if (cancelled) return;
                 setError(
                     err instanceof Error
                         ? err.message
                         : "Unable to load events.",
                 );
-            } finally {
                 setLoading(false);
             }
         }
 
-        loadEvents();
+        void loadEvents();
+
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
+    const loadAssignmentData = useCallback(
+        async (isCancelled?: () => boolean) => {
+            if (!eventId || isCancelled?.()) return;
+
+            try {
+                setLoading(true);
+                setError("");
+
+                const [teamResponse, assignmentResponse] =
+                    await Promise.all([
+                        getTeams(eventId),
+                        getAssignments(eventId, roundNumber),
+                    ]);
+
+                if (isCancelled?.()) return;
+
+                setTeams(teamResponse.teams ?? []);
+                setAssignments(assignmentResponse.assignments ?? []);
+            } catch (err) {
+                if (isCancelled?.()) return;
+                setError(
+                    err instanceof Error
+                        ? err.message
+                        : "Unable to load assignments.",
+                );
+            } finally {
+                if (!isCancelled?.()) {
+                    setLoading(false);
+                }
+            }
+        },
+        [eventId, roundNumber],
+    );
+
     useEffect(() => {
-        if (eventId) {
-            loadAssignmentData();
-        } else {
+        if (!eventId) return;
+
+        let cancelled = false;
+
+        const timer = window.setTimeout(() => {
+            void loadAssignmentData(() => cancelled);
+        }, 0);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [eventId, loadAssignmentData]);
+
+    function handleEventChange(nextEventId: string) {
+        setEventId(nextEventId);
+        setShowForm(false);
+        setSelectedTeam("");
+        setQuestionIds([]);
+
+        if (!nextEventId) {
             setTeams([]);
             setAssignments([]);
-        }
-    }, [eventId, roundNumber]);
-
-    async function loadAssignmentData() {
-        try {
-            setLoading(true);
-            setError("");
-
-            const [teamResponse, assignmentResponse] =
-                await Promise.all([
-                    getTeams(eventId),
-                    getAssignments(eventId, roundNumber),
-                ]);
-
-            setTeams(teamResponse.teams ?? []);
-            setAssignments(assignmentResponse.assignments ?? []);
-        } catch (err) {
-            setError(
-                err instanceof Error
-                    ? err.message
-                    : "Unable to load assignments.",
-            );
-        } finally {
             setLoading(false);
         }
     }
@@ -189,7 +229,7 @@ export default function AssignmentsPage() {
     );
 
     return (
-        <div className="space-y-7">
+        <div className="space-y-7 text-slate-900 [color-scheme:light]">
 
             {/* Header */}
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -208,6 +248,7 @@ export default function AssignmentsPage() {
                 </div>
 
                 <button
+                    type="button"
                     onClick={openAssignmentForm}
                     disabled={!eventId || availableTeams.length === 0}
                     className="flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
@@ -223,13 +264,19 @@ export default function AssignmentsPage() {
                 <Field label="Competition Event">
                     <select
                         value={eventId}
-                        onChange={(e) => setEventId(e.target.value)}
+                        onChange={(e) => handleEventChange(e.target.value)}
                         className={inputClass}
                     >
-                        <option value="">Select event</option>
+                        <option value="" className="bg-white text-slate-900">
+                            Select event
+                        </option>
 
                         {events.map((event) => (
-                            <option key={event._id} value={event._id}>
+                            <option
+                                key={event._id}
+                                value={event._id}
+                                className="bg-white text-slate-900"
+                            >
                                 {event.eventName}
                             </option>
                         ))}
@@ -244,9 +291,15 @@ export default function AssignmentsPage() {
                         }
                         className={inputClass}
                     >
-                        <option value={1}>Round 1 – Visual Quiz</option>
-                        <option value={2}>Round 2 – Rapid Fire</option>
-                        <option value={3}>Round 3 – Final Round</option>
+                        <option value={1} className="bg-white text-slate-900">
+                            Round 1 – Visual Quiz
+                        </option>
+                        <option value={2} className="bg-white text-slate-900">
+                            Round 2 – Rapid Fire
+                        </option>
+                        <option value={3} className="bg-white text-slate-900">
+                            Round 3 – Final Round
+                        </option>
                     </select>
                 </Field>
 
@@ -310,6 +363,7 @@ export default function AssignmentsPage() {
                         </div>
 
                         <button
+                            type="button"
                             onClick={() => setShowForm(false)}
                             className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"
                         >
@@ -330,10 +384,16 @@ export default function AssignmentsPage() {
                                 }
                                 className={inputClass}
                             >
-                                <option value="">Select team</option>
+                                <option value="" className="bg-white text-slate-900">
+                                    Select team
+                                </option>
 
                                 {availableTeams.map((team) => (
-                                    <option key={team._id} value={team._id}>
+                                    <option
+                                        key={team._id}
+                                        value={team._id}
+                                        className="bg-white text-slate-900"
+                                    >
                                         {team.teamName} ({team.teamCode})
                                     </option>
                                 ))}
@@ -357,7 +417,7 @@ export default function AssignmentsPage() {
                             />
 
                             <p className="text-xs text-slate-500">
-                                Enter the question IDs from the selected round's question bank.
+                                Enter the question IDs from the selected round&apos;s question bank.
                             </p>
                         </Field>
 
@@ -398,7 +458,8 @@ export default function AssignmentsPage() {
                     </div>
 
                     <button
-                        onClick={loadAssignmentData}
+                        type="button"
+                        onClick={() => void loadAssignmentData()}
                         disabled={!eventId}
                         className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-50"
                     >
@@ -467,8 +528,9 @@ export default function AssignmentsPage() {
                                         <td className="px-5 py-4">
                                             {!assignment.isLocked && (
                                                 <button
+                                                    type="button"
                                                     onClick={() =>
-                                                        handleLock(assignment._id)
+                                                        void handleLock(assignment._id)
                                                     }
                                                     className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                                                 >
@@ -578,7 +640,7 @@ function Alert({
         <div className={`flex items-center justify-between rounded-xl border p-4 text-sm ${styles}`}>
             {message}
 
-            <button onClick={onClose}>
+            <button type="button" onClick={onClose}>
                 <X size={17} />
             </button>
         </div>

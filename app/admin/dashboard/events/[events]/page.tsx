@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import Link from "next/link";
 
 import {
@@ -29,9 +29,11 @@ const statuses: EventStatus[] = [
     "completed",
 ];
 
+const fieldClass =
+    "w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 [color-scheme:light] outline-none focus:border-emerald-500 disabled:bg-slate-50";
+
 export default function EventDetailsPage() {
     const params = useParams<{ eventId: string }>();
-    const router = useRouter();
 
     const { admin } = useAuth();
 
@@ -53,12 +55,16 @@ export default function EventDetailsPage() {
 
     const isSuperAdmin = admin?.role === "super_admin";
 
-    const loadEvent = useCallback(async () => {
+    const loadEvent = useCallback(async (isCancelled?: () => boolean) => {
+        if (isCancelled?.()) return;
+
         setLoading(true);
         setError("");
 
         try {
             const response = await getEvent(eventId);
+            if (isCancelled?.()) return;
+
             const data = response.event;
 
             setEvent(data);
@@ -73,18 +79,30 @@ export default function EventDetailsPage() {
                 status: data.status,
             });
         } catch (err) {
+            if (isCancelled?.()) return;
             setError(
                 err instanceof Error
                     ? err.message
                     : "Unable to load event.",
             );
         } finally {
-            setLoading(false);
+            if (!isCancelled?.()) {
+                setLoading(false);
+            }
         }
     }, [eventId]);
 
     useEffect(() => {
-        loadEvent();
+        let cancelled = false;
+
+        const timer = window.setTimeout(() => {
+            void loadEvent(() => cancelled);
+        }, 0);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
     }, [loadEvent]);
 
     async function handleUpdate(
@@ -138,7 +156,7 @@ export default function EventDetailsPage() {
 
     if (!event) {
         return (
-            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
+            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-900 [color-scheme:light]">
                 <h2 className="text-xl font-bold text-slate-900">
                     Event not found
                 </h2>
@@ -159,7 +177,7 @@ export default function EventDetailsPage() {
     }
 
     return (
-        <div className="mx-auto max-w-5xl space-y-7">
+        <div className="mx-auto max-w-5xl space-y-7 text-slate-900 [color-scheme:light]">
 
             <Link
                 href="/events"
@@ -237,7 +255,7 @@ export default function EventDetailsPage() {
                             onChange={(e) =>
                                 setForm({ ...form, eventName: e.target.value })
                             }
-                            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-500 disabled:bg-slate-50"
+                            className={fieldClass}
                         />
                     </div>
 
@@ -266,7 +284,7 @@ export default function EventDetailsPage() {
                             onChange={(e) =>
                                 setForm({ ...form, description: e.target.value })
                             }
-                            className="w-full resize-none rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-500 disabled:bg-slate-50"
+                            className={`${fieldClass} resize-none`}
                         />
                     </div>
 
@@ -284,7 +302,7 @@ export default function EventDetailsPage() {
                                 onChange={(e) =>
                                     setForm({ ...form, eventDate: e.target.value })
                                 }
-                                className="w-full rounded-xl border border-slate-200 px-3 py-3 text-sm disabled:bg-slate-50"
+                                className={fieldClass}
                             />
                         </div>
 
@@ -302,11 +320,11 @@ export default function EventDetailsPage() {
                                         totalRounds: Number(e.target.value),
                                     })
                                 }
-                                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm disabled:bg-slate-50"
+                                className={fieldClass}
                             >
-                                <option value={1}>1 Round</option>
-                                <option value={2}>2 Rounds</option>
-                                <option value={3}>3 Rounds</option>
+                                <option value={1} className="bg-white text-slate-900">1 Round</option>
+                                <option value={2} className="bg-white text-slate-900">2 Rounds</option>
+                                <option value={3} className="bg-white text-slate-900">3 Rounds</option>
                             </select>
                         </div>
 
@@ -324,10 +342,14 @@ export default function EventDetailsPage() {
                                         status: e.target.value as EventStatus,
                                     })
                                 }
-                                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm capitalize disabled:bg-slate-50"
+                                className={`${fieldClass} capitalize`}
                             >
                                 {statuses.map((status) => (
-                                    <option key={status} value={status}>
+                                    <option
+                                        key={status}
+                                        value={status}
+                                        className="bg-white text-slate-900"
+                                    >
                                         {status}
                                     </option>
                                 ))}

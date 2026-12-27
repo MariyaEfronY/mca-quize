@@ -5,7 +5,6 @@ import {
     AlertCircle,
     Download,
     Loader2,
-    Medal,
     RefreshCw,
     Trophy,
 } from "lucide-react";
@@ -40,6 +39,9 @@ interface LeaderboardResponse {
 
 type LeaderboardMode = "overall" | "round";
 
+const selectClass =
+    "w-full max-w-xl rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 [color-scheme:light] outline-none focus:border-indigo-500";
+
 export default function LeaderboardPage() {
     const [events, setEvents] = useState<EventData[]>([]);
     const [eventId, setEventId] = useState("");
@@ -52,28 +54,39 @@ export default function LeaderboardPage() {
     const [error, setError] = useState("");
 
     useEffect(() => {
+        let cancelled = false;
+
         async function initialize() {
             try {
                 const response = await getEvents();
-                setEvents(response.events || []);
+                if (cancelled) return;
 
-                if (response.events?.length) {
-                    setEventId(response.events[0]._id);
+                const availableEvents = response.events || [];
+                setEvents(availableEvents);
+
+                if (availableEvents.length) {
+                    setEventId(availableEvents[0]._id);
+                } else {
+                    setLoading(false);
                 }
             } catch (err) {
+                if (cancelled) return;
                 setError(
                     err instanceof Error ? err.message : "Unable to load events."
                 );
-            } finally {
                 setLoading(false);
             }
         }
 
-        initialize();
+        void initialize();
+
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
-    const loadLeaderboard = useCallback(async () => {
-        if (!eventId) return;
+    const loadLeaderboard = useCallback(async (isCancelled?: () => boolean) => {
+        if (!eventId || isCancelled?.()) return;
 
         try {
             setLoading(true);
@@ -90,8 +103,11 @@ export default function LeaderboardPage() {
                 `/api/leaderboard?${query.toString()}`
             );
 
+            if (isCancelled?.()) return;
+
             setEntries(response.leaderboard || response.entries || []);
         } catch (err) {
+            if (isCancelled?.()) return;
             setEntries([]);
             setError(
                 err instanceof Error
@@ -99,18 +115,31 @@ export default function LeaderboardPage() {
                     : "Unable to load leaderboard."
             );
         } finally {
-            setLoading(false);
+            if (!isCancelled?.()) {
+                setLoading(false);
+            }
         }
     }, [eventId, mode, roundNumber]);
 
     useEffect(() => {
-        loadLeaderboard();
-    }, [loadLeaderboard]);
+        if (!eventId) return;
+
+        let cancelled = false;
+
+        const timer = window.setTimeout(() => {
+            void loadLeaderboard(() => cancelled);
+        }, 0);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [loadLeaderboard, eventId]);
 
     function getTeamName(entry: LeaderboardEntry) {
         if (entry.teamName) return entry.teamName;
 
-        if (typeof entry.teamId === "object") {
+        if (typeof entry.teamId === "object" && entry.teamId !== null) {
             return entry.teamId.teamName || "Unknown Team";
         }
 
@@ -120,7 +149,7 @@ export default function LeaderboardPage() {
     function getTeamCode(entry: LeaderboardEntry) {
         if (entry.teamCode) return entry.teamCode;
 
-        if (typeof entry.teamId === "object") {
+        if (typeof entry.teamId === "object" && entry.teamId !== null) {
             return entry.teamId.teamCode || "—";
         }
 
@@ -201,7 +230,7 @@ export default function LeaderboardPage() {
     }
 
     return (
-        <main className="mx-auto max-w-7xl space-y-8 p-6">
+        <main className="mx-auto max-w-7xl space-y-8 p-4 text-gray-900 [color-scheme:light] sm:p-6">
             <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                 <div>
                     <p className="text-sm font-semibold text-indigo-600">
@@ -217,17 +246,19 @@ export default function LeaderboardPage() {
                     </p>
                 </div>
 
-                <div className="flex gap-3">
+                <div className="flex flex-wrap gap-3">
                     <button
-                        onClick={loadLeaderboard}
+                        type="button"
+                        onClick={() => void loadLeaderboard()}
                         disabled={!eventId || loading}
-                        className="flex items-center gap-2 rounded-xl border border-gray-200 px-4 py-3 text-sm font-semibold hover:bg-gray-50 disabled:opacity-50"
+                        className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                     >
                         <RefreshCw size={16} />
                         Refresh
                     </button>
 
                     <button
+                        type="button"
                         onClick={exportCSV}
                         disabled={!entries.length}
                         className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
@@ -240,7 +271,7 @@ export default function LeaderboardPage() {
 
             {error && (
                 <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                    <AlertCircle size={18} />
+                    <AlertCircle size={18} className="shrink-0" />
                     {error}
                 </div>
             )}
@@ -253,12 +284,18 @@ export default function LeaderboardPage() {
                 <select
                     value={eventId}
                     onChange={(event) => setEventId(event.target.value)}
-                    className="w-full max-w-xl rounded-xl border border-gray-300 px-4 py-3 text-sm"
+                    className={selectClass}
                 >
-                    <option value="">Choose event</option>
+                    <option value="" className="bg-white text-gray-900">
+                        Choose event
+                    </option>
 
                     {events.map((event) => (
-                        <option key={event._id} value={event._id}>
+                        <option
+                            key={event._id}
+                            value={event._id}
+                            className="bg-white text-gray-900"
+                        >
                             {event.eventName}
                         </option>
                     ))}
@@ -266,6 +303,7 @@ export default function LeaderboardPage() {
 
                 <div className="mt-5 flex flex-wrap gap-3">
                     <button
+                        type="button"
                         onClick={() => setMode("overall")}
                         className={`rounded-xl px-5 py-3 text-sm font-semibold ${mode === "overall"
                                 ? "bg-indigo-600 text-white"
@@ -276,6 +314,7 @@ export default function LeaderboardPage() {
                     </button>
 
                     <button
+                        type="button"
                         onClick={() => setMode("round")}
                         className={`rounded-xl px-5 py-3 text-sm font-semibold ${mode === "round"
                                 ? "bg-indigo-600 text-white"
@@ -292,11 +331,11 @@ export default function LeaderboardPage() {
                         onChange={(event) =>
                             setRoundNumber(Number(event.target.value))
                         }
-                        className="mt-4 w-full max-w-xl rounded-xl border border-gray-300 px-4 py-3 text-sm"
+                        className={`${selectClass} mt-4`}
                     >
-                        <option value={1}>Round 1</option>
-                        <option value={2}>Round 2</option>
-                        <option value={3}>Round 3</option>
+                        <option value={1} className="bg-white text-gray-900">Round 1</option>
+                        <option value={2} className="bg-white text-gray-900">Round 2</option>
+                        <option value={3} className="bg-white text-gray-900">Round 3</option>
                     </select>
                 )}
             </section>
@@ -384,9 +423,9 @@ export default function LeaderboardPage() {
                                 {entries.map((entry, index) => (
                                     <tr
                                         key={
-                                            typeof entry.teamId === "object"
+                                            typeof entry.teamId === "object" && entry.teamId !== null
                                                 ? entry.teamId._id
-                                                : entry.teamId
+                                                : `${entry.teamId}-${index}`
                                         }
                                         className="hover:bg-gray-50"
                                     >

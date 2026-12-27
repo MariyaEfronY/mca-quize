@@ -62,7 +62,7 @@ export async function POST(request: NextRequest, context: Context) {
     const nextSequence = currentSequence + 1;
 
     const nextQuestion = assignment.questions.find(
-      (question: any) => question.sequence === nextSequence,
+      (question) => question.sequence === nextSequence,
     );
 
     if (!nextQuestion) {

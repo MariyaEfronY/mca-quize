@@ -111,11 +111,14 @@ export default function LiveControlPage() {
     const [message, setMessage] = useState("");
 
     useEffect(() => {
+        let cancelled = false;
+
         async function initialize() {
             try {
                 setLoading(true);
 
                 const response = await getEvents();
+                if (cancelled) return;
 
                 setEvents(response.events || []);
 
@@ -123,15 +126,22 @@ export default function LiveControlPage() {
                     setEventId(response.events[0]._id);
                 }
             } catch (err) {
+                if (cancelled) return;
                 setError(
                     err instanceof Error ? err.message : "Unable to load events."
                 );
             } finally {
-                setLoading(false);
+                if (!cancelled) {
+                    setLoading(false);
+                }
             }
         }
 
-        initialize();
+        void initialize();
+
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
     const loadSession = useCallback(async () => {
@@ -159,11 +169,18 @@ export default function LiveControlPage() {
     useEffect(() => {
         if (!eventId) return;
 
-        loadSession();
+        const initialTimer = window.setTimeout(() => {
+            void loadSession();
+        }, 0);
 
-        const interval = window.setInterval(loadSession, 5000);
+        const interval = window.setInterval(() => {
+            void loadSession();
+        }, 5000);
 
-        return () => window.clearInterval(interval);
+        return () => {
+            window.clearTimeout(initialTimer);
+            window.clearInterval(interval);
+        };
     }, [eventId, roundNumber, loadSession]);
 
     async function performAction(action: LiveAction) {
@@ -234,7 +251,7 @@ export default function LiveControlPage() {
     }
 
     return (
-        <main className="mx-auto max-w-7xl space-y-8 p-6">
+        <main className="mx-auto max-w-7xl space-y-8 p-6 text-slate-900 [color-scheme:light]">
             <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                 <div>
                     <p className="text-sm font-semibold text-indigo-600">
@@ -251,9 +268,10 @@ export default function LiveControlPage() {
                 </div>
 
                 <button
-                    onClick={loadSession}
+                    type="button"
+                    onClick={() => void loadSession()}
                     disabled={!eventId}
-                    className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 px-4 py-3 text-sm font-semibold hover:bg-gray-50 disabled:opacity-50"
+                    className="flex items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                 >
                     <RefreshCw size={16} />
                     Refresh Status
@@ -262,14 +280,14 @@ export default function LiveControlPage() {
 
             {error && (
                 <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                    <AlertCircle size={18} />
+                    <AlertCircle size={18} className="shrink-0" />
                     {error}
                 </div>
             )}
 
             {message && (
                 <div className="flex items-center gap-2 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700">
-                    <CheckCircle2 size={18} />
+                    <CheckCircle2 size={18} className="shrink-0" />
                     {message}
                 </div>
             )}
@@ -283,12 +301,18 @@ export default function LiveControlPage() {
                     <select
                         value={eventId}
                         onChange={(e) => setEventId(e.target.value)}
-                        className="w-full rounded-xl border border-gray-300 px-4 py-3 text-sm outline-none focus:border-indigo-500"
+                        className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 outline-none focus:border-indigo-500"
                     >
-                        <option value="">Choose event</option>
+                        <option value="" className="bg-white text-gray-900">
+                            Choose event
+                        </option>
 
                         {events.map((event) => (
-                            <option key={event._id} value={event._id}>
+                            <option
+                                key={event._id}
+                                value={event._id}
+                                className="bg-white text-gray-900"
+                            >
                                 {event.eventName}
                             </option>
                         ))}
@@ -303,11 +327,17 @@ export default function LiveControlPage() {
                     <select
                         value={roundNumber}
                         onChange={(e) => setRoundNumber(Number(e.target.value))}
-                        className="w-full rounded-xl border border-gray-300 px-4 py-3 text-sm outline-none focus:border-indigo-500"
+                        className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 outline-none focus:border-indigo-500"
                     >
-                        <option value={1}>Round 1 - Visual MCQ</option>
-                        <option value={2}>Round 2 - Rapid Fire</option>
-                        <option value={3}>Round 3 - Final Round</option>
+                        <option value={1} className="bg-white text-gray-900">
+                            Round 1 - Visual MCQ
+                        </option>
+                        <option value={2} className="bg-white text-gray-900">
+                            Round 2 - Rapid Fire
+                        </option>
+                        <option value={3} className="bg-white text-gray-900">
+                            Round 3 - Final Round
+                        </option>
                     </select>
                 </div>
             </section>
@@ -388,9 +418,10 @@ export default function LiveControlPage() {
                         return (
                             <button
                                 key={item.action}
-                                onClick={() => performAction(item.action)}
+                                type="button"
+                                onClick={() => void performAction(item.action)}
                                 disabled={!eventId || actionLoading}
-                                className="rounded-xl border border-gray-200 p-4 text-left transition hover:border-indigo-400 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                className="rounded-xl border border-gray-200 bg-white p-4 text-left transition hover:border-indigo-400 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                                 <div className="flex items-center justify-between">
                                     <Icon size={20} className="text-indigo-600" />

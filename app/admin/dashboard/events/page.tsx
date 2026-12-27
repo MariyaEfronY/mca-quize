@@ -66,7 +66,7 @@ const initialForm: EventForm = {
 };
 
 const fieldInputClass =
-    "w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
+    "w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 [color-scheme:light] placeholder:text-slate-400 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
 
 function createInitialRounds(totalRounds: number): RoundForm[] {
     return Array.from({ length: totalRounds }, (_, index) => ({
@@ -117,26 +117,41 @@ export default function EventsPage() {
 
     const isSuperAdmin = admin?.role === "super_admin";
 
-    const loadEvents = useCallback(async () => {
+    const loadEvents = useCallback(async (isCancelled?: () => boolean) => {
+        if (isCancelled?.()) return;
+
         setLoading(true);
         setError("");
 
         try {
             const response = await getEvents();
+            if (isCancelled?.()) return;
             setEvents(response.events || []);
         } catch (err) {
+            if (isCancelled?.()) return;
             setError(
                 err instanceof Error
                     ? err.message
                     : "Unable to load events.",
             );
         } finally {
-            setLoading(false);
+            if (!isCancelled?.()) {
+                setLoading(false);
+            }
         }
     }, []);
 
     useEffect(() => {
-        loadEvents();
+        let cancelled = false;
+
+        const timer = window.setTimeout(() => {
+            void loadEvents(() => cancelled);
+        }, 0);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
     }, [loadEvents]);
 
     useEffect(() => {
@@ -348,7 +363,7 @@ export default function EventsPage() {
     ];
 
     return (
-        <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 text-slate-900 [color-scheme:light] sm:px-6 lg:px-8">
 
             {/* PAGE HEADING */}
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -449,18 +464,18 @@ export default function EventsPage() {
                         value={statusFilter}
                         onChange={(e) => setStatusFilter(e.target.value)}
                         aria-label="Filter events by status"
-                        className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-emerald-500"
+                        className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 [color-scheme:light] outline-none focus:border-emerald-500"
                     >
-                        <option value="all">All statuses</option>
-                        <option value="draft">Draft</option>
-                        <option value="published">Published</option>
-                        <option value="ongoing">Ongoing</option>
-                        <option value="completed">Completed</option>
+                        <option value="all" className="bg-white text-slate-900">All statuses</option>
+                        <option value="draft" className="bg-white text-slate-900">Draft</option>
+                        <option value="published" className="bg-white text-slate-900">Published</option>
+                        <option value="ongoing" className="bg-white text-slate-900">Ongoing</option>
+                        <option value="completed" className="bg-white text-slate-900">Completed</option>
                     </select>
 
                     <button
                         type="button"
-                        onClick={loadEvents}
+                        onClick={() => void loadEvents()}
                         disabled={loading}
                         className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                     >
@@ -578,7 +593,7 @@ export default function EventsPage() {
                                                     <button
                                                         type="button"
                                                         disabled={deletingId === event._id}
-                                                        onClick={() => handleDelete(event)}
+                                                        onClick={() => void handleDelete(event)}
                                                         title="Delete draft event"
                                                         aria-label={`Delete ${event.eventName}`}
                                                         className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
@@ -766,9 +781,9 @@ export default function EventsPage() {
                                             }
                                             className={fieldInputClass}
                                         >
-                                            <option value={1}>1 Round</option>
-                                            <option value={2}>2 Rounds</option>
-                                            <option value={3}>3 Rounds</option>
+                                            <option value={1} className="bg-white text-slate-900">1 Round</option>
+                                            <option value={2} className="bg-white text-slate-900">2 Rounds</option>
+                                            <option value={3} className="bg-white text-slate-900">3 Rounds</option>
                                         </select>
                                     </div>
                                 </div>
@@ -793,180 +808,97 @@ export default function EventsPage() {
                                 {rounds.map((round) => (
                                     <div
                                         key={round.roundNumber}
-                                        className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-5"
+                                        className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
                                     >
                                         <div className="flex items-center justify-between">
-                                            <h4 className="font-bold text-slate-900">
+                                            <p className="text-sm font-semibold text-slate-800">
                                                 Round {round.roundNumber}
-                                            </h4>
-
-                                            <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-700">
-                                                Configuration
+                                            </p>
+                                            <span className="text-xs text-slate-500">
+                                                {formatDuration(round.settings.teamTimeLimitSeconds)}
                                             </span>
                                         </div>
 
-                                        <div>
-                                            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                                                Round Name *
+                                        <input
+                                            value={round.roundName}
+                                            onChange={(e) =>
+                                                updateRound(round.roundNumber, {
+                                                    roundName: e.target.value,
+                                                })
+                                            }
+                                            placeholder={`Round ${round.roundNumber} name`}
+                                            className={fieldInputClass}
+                                        />
+
+                                        <input
+                                            value={round.description}
+                                            onChange={(e) =>
+                                                updateRound(round.roundNumber, {
+                                                    description: e.target.value,
+                                                })
+                                            }
+                                            placeholder="Round description (optional)"
+                                            className={fieldInputClass}
+                                        />
+
+                                        <div className="flex flex-wrap gap-4 text-xs font-medium text-slate-700">
+                                            <label className="inline-flex items-center gap-2">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={round.settings.allowSkip}
+                                                    onChange={(e) =>
+                                                        updateRoundSettings(round.roundNumber, {
+                                                            allowSkip: e.target.checked,
+                                                        })
+                                                    }
+                                                />
+                                                Allow Skip
                                             </label>
-
-                                            <input
-                                                required
-                                                maxLength={100}
-                                                value={round.roundName}
-                                                onChange={(e) =>
-                                                    updateRound(
-                                                        round.roundNumber,
-                                                        { roundName: e.target.value },
-                                                    )
-                                                }
-                                                placeholder={`Round ${round.roundNumber}`}
-                                                className={fieldInputClass}
-                                            />
-                                        </div>
-
-                                        <div>
-                                            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                                                Round Description
+                                            <label className="inline-flex items-center gap-2">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={round.settings.allowPause}
+                                                    onChange={(e) =>
+                                                        updateRoundSettings(round.roundNumber, {
+                                                            allowPause: e.target.checked,
+                                                        })
+                                                    }
+                                                />
+                                                Allow Pause
                                             </label>
-
-                                            <textarea
-                                                rows={2}
-                                                maxLength={500}
-                                                value={round.description}
-                                                onChange={(e) =>
-                                                    updateRound(
-                                                        round.roundNumber,
-                                                        { description: e.target.value },
-                                                    )
-                                                }
-                                                placeholder="Describe this round..."
-                                                className={`${fieldInputClass} resize-none`}
-                                            />
-                                        </div>
-
-                                        {/* TIME LIMIT */}
-                                        <div>
-                                            <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                                                Team Time Limit
+                                            <label className="inline-flex items-center gap-2">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={round.settings.showAnswerAfterQuestion}
+                                                    onChange={(e) =>
+                                                        updateRoundSettings(round.roundNumber, {
+                                                            showAnswerAfterQuestion: e.target.checked,
+                                                        })
+                                                    }
+                                                />
+                                                Show Answer After Question
                                             </label>
-
-                                            <select
-                                                value={
-                                                    round.settings.teamTimeLimitSeconds === null
-                                                        ? "null"
-                                                        : String(round.settings.teamTimeLimitSeconds)
-                                                }
-                                                onChange={(e) => {
-                                                    const value = e.target.value;
-
-                                                    updateRoundSettings(
-                                                        round.roundNumber,
-                                                        {
-                                                            teamTimeLimitSeconds:
-                                                                value === "null"
-                                                                    ? null
-                                                                    : Number(value),
-                                                        },
-                                                    );
-                                                }}
-                                                className={fieldInputClass}
-                                            >
-                                                <option value="null">
-                                                    No Time Limit
-                                                </option>
-
-                                                <option value="30">30 Seconds</option>
-                                                <option value="60">1 Minute</option>
-                                                <option value="120">2 Minutes</option>
-                                                <option value="180">3 Minutes</option>
-                                                <option value="300">5 Minutes</option>
-                                                <option value="600">10 Minutes</option>
-                                            </select>
-
-                                            <p className="mt-1.5 text-xs text-slate-500">
-                                                Selected: {formatDuration(
-                                                    round.settings.teamTimeLimitSeconds,
-                                                )}
-                                            </p>
-                                        </div>
-
-                                        {/* ROUND OPTIONS */}
-                                        <div className="grid gap-3 sm:grid-cols-2">
-                                            {[
-                                                {
-                                                    key: "allowSkip" as const,
-                                                    label: "Allow Skip",
-                                                    description: "Allow the team to skip a question.",
-                                                },
-                                                {
-                                                    key: "allowPause" as const,
-                                                    label: "Allow Pause",
-                                                    description: "Allow the organizer to pause the round.",
-                                                },
-                                                {
-                                                    key: "showAnswerAfterQuestion" as const,
-                                                    label: "Show Answer",
-                                                    description: "Reveal the answer after each question.",
-                                                },
-                                            ].map((option) => (
-                                                <label
-                                                    key={option.key}
-                                                    className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-white p-3"
-                                                >
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={round.settings[option.key]}
-                                                        onChange={(e) =>
-                                                            updateRoundSettings(
-                                                                round.roundNumber,
-                                                                {
-                                                                    [option.key]: e.target.checked,
-                                                                },
-                                                            )
-                                                        }
-                                                        className="mt-1 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                                                    />
-
-                                                    <span>
-                                                        <span className="block text-sm font-semibold text-slate-800">
-                                                            {option.label}
-                                                        </span>
-
-                                                        <span className="mt-0.5 block text-xs text-slate-500">
-                                                            {option.description}
-                                                        </span>
-                                                    </span>
-                                                </label>
-                                            ))}
                                         </div>
                                     </div>
                                 ))}
                             </section>
 
-                            {/* FORM ACTIONS */}
-                            <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:justify-end">
+                            <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
                                 <button
                                     type="button"
                                     disabled={submitting}
                                     onClick={() => setShowModal(false)}
-                                    className="rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                                    className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                                 >
                                     Cancel
                                 </button>
-
                                 <button
                                     type="submit"
                                     disabled={submitting}
-                                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                                 >
-                                    {submitting && (
-                                        <Loader2 size={16} className="animate-spin" />
-                                    )}
-
-                                    {submitting
-                                        ? "Creating Event..."
-                                        : "Create Event & Rounds"}
+                                    {submitting && <Loader2 size={16} className="animate-spin" />}
+                                    {submitting ? "Creating..." : "Create Event"}
                                 </button>
                             </div>
                         </form>

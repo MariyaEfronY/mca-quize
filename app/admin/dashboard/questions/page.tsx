@@ -239,7 +239,11 @@ export default function QuestionsPage() {
     // =====================================
 
     useEffect(() => {
-        fetchEvents();
+        const timer = window.setTimeout(() => {
+            void fetchEvents();
+        }, 0);
+
+        return () => window.clearTimeout(timer);
     }, [fetchEvents]);
 
     // =====================================
@@ -251,7 +255,11 @@ export default function QuestionsPage() {
 
         localStorage.setItem(STORAGE_KEY, selectedEvent);
 
-        fetchRoundStats(selectedEvent);
+        const timer = window.setTimeout(() => {
+            void fetchRoundStats(selectedEvent);
+        }, 0);
+
+        return () => window.clearTimeout(timer);
     }, [selectedEvent, fetchRoundStats]);
 
     const currentEvent = events.find(

@@ -51,8 +51,7 @@ const REQUIRED_COLUMNS = [
     "marks",
 ];
 
-const inputClass =
-    "w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 shadow-sm outline-none transition hover:border-slate-400 focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100";
+
 
 const selectClass =
     "w-full appearance-none rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 shadow-sm outline-none transition focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100";
@@ -346,13 +345,17 @@ export default function QuestionImportPage() {
 
             setQuestions(validated);
 
-            if (validated.every((question) => question.errors.length === 0)) {
+            const invalidCount = validated.filter(
+                (question) => question.errors.length > 0
+            ).length;
+
+            if (invalidCount === 0) {
                 setSuccess(
                     `${validated.length} questions loaded and validated successfully.`
                 );
             } else {
                 setError(
-                    `${invalidQuestions} questions require correction. Review the validation column.`
+                    `${invalidCount} questions require correction. Review the validation column.`
                 );
             }
         } catch (err) {

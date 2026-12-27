@@ -51,7 +51,11 @@ export default function TeamsPage() {
     }
 
     useEffect(() => {
-        loadData();
+        const timer = window.setTimeout(() => {
+            void loadData();
+        }, 0);
+
+        return () => window.clearTimeout(timer);
     }, []);
 
     function handleEventChange(eventId: string) {

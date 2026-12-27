@@ -119,9 +119,14 @@ export default function RoundManagementPage() {
     }
 
     useEffect(() => {
-        if (eventId) {
-            loadRounds();
-        }
+        if (!eventId) return;
+
+        const timer = window.setTimeout(() => {
+            void loadRounds();
+        }, 0);
+
+        return () => window.clearTimeout(timer);
+        // loadRounds reads the current eventId; eventId is the trigger.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [eventId]);
 
@@ -316,7 +321,7 @@ export default function RoundManagementPage() {
                             </h2>
                         </div>
                         <p className="mt-2 text-sm text-gray-500">
-                            Configure and control this round's lifecycle.
+                            Configure and control this round&apos;s lifecycle.
                         </p>
                     </div>
 

@@ -1,9 +1,8 @@
-import { Types, type Model } from "mongoose";
+import { Types } from "mongoose";
 
 import Team from "@/models/Team";
 import Event from "@/models/Event";
 import RoundConfig from "@/models/RoundConfig";
-import TeamAssignment from "@/models/TeamAssignment";
 
 import Round1Question from "@/models/Round1Question";
 import Round2Question from "@/models/Round2Question";
@@ -21,25 +20,63 @@ export interface AssignmentInput {
   }[];
 }
 
-// Common model type prevents incompatible Mongoose union signatures.
-const questionModels: Record<number, Model<any>> = {
-  1: Round1Question,
-  2: Round2Question,
-  3: Round3Question,
-};
+type RoundNumber = 1 | 2 | 3;
 
-function getQuestionModel(roundNumber: number): Model<any> {
-  const QuestionModel = questionModels[roundNumber];
+type QuestionModelType =
+  | typeof Round1Question
+  | typeof Round2Question
+  | typeof Round3Question;
 
-  if (!QuestionModel) {
-    throw new Error("INVALID_ROUND");
+// ==========================================
+// GET QUESTION MODEL
+// ==========================================
+
+function getQuestionModel(roundNumber: RoundNumber): QuestionModelType {
+  switch (roundNumber) {
+    case 1:
+      return Round1Question;
+
+    case 2:
+      return Round2Question;
+
+    case 3:
+      return Round3Question;
   }
-
-  return QuestionModel;
 }
 
+// ==========================================
+// VALIDATE ACTIVE QUESTIONS
+// ==========================================
+
+async function findValidQuestions(
+  roundNumber: RoundNumber,
+  eventId: string,
+  questionIds: Types.ObjectId[],
+) {
+  const filter = {
+    _id: { $in: questionIds },
+    eventId,
+    status: "active" as const,
+  };
+
+  switch (roundNumber) {
+    case 1:
+      return Round1Question.find(filter).select("_id").lean().exec();
+
+    case 2:
+      return Round2Question.find(filter).select("_id").lean().exec();
+
+    case 3:
+      return Round3Question.find(filter).select("_id").lean().exec();
+  }
+}
+
+// ==========================================
+// VALIDATE TEAM ASSIGNMENT
+// ==========================================
+
 export async function validateTeamAssignment(data: AssignmentInput) {
-  // Validate IDs.
+  // 1. Validate IDs.
   if (
     !Types.ObjectId.isValid(data.eventId) ||
     !Types.ObjectId.isValid(data.teamId)
@@ -47,14 +84,14 @@ export async function validateTeamAssignment(data: AssignmentInput) {
     throw new Error("INVALID_ID");
   }
 
-  // Validate question model against round.
+  // 2. Validate question model against round.
   const expectedModel = `Round${data.roundNumber}Question`;
 
   if (data.questionModel !== expectedModel) {
     throw new Error("QUESTION_MODEL_MISMATCH");
   }
 
-  // Validate event.
+  // 3. Validate event.
   const event = await Event.findById(data.eventId);
 
   if (!event) {
@@ -65,7 +102,7 @@ export async function validateTeamAssignment(data: AssignmentInput) {
     throw new Error("EVENT_NOT_EDITABLE");
   }
 
-  // Validate active team.
+  // 4. Validate active team.
   const team = await Team.findOne({
     _id: data.teamId,
     eventId: data.eventId,
@@ -76,7 +113,7 @@ export async function validateTeamAssignment(data: AssignmentInput) {
     throw new Error("ACTIVE_TEAM_NOT_FOUND");
   }
 
-  // Validate round configuration.
+  // 5. Validate round configuration.
   const round = await RoundConfig.findOne({
     eventId: data.eventId,
     roundNumber: data.roundNumber,
@@ -86,7 +123,7 @@ export async function validateTeamAssignment(data: AssignmentInput) {
     throw new Error("ROUND_NOT_EDITABLE");
   }
 
-  // Validate question count.
+  // 6. Validate question count.
   if (data.questions.length === 0) {
     throw new Error("QUESTIONS_REQUIRED");
   }
@@ -95,17 +132,17 @@ export async function validateTeamAssignment(data: AssignmentInput) {
 
   const sequences = data.questions.map((question) => question.sequence);
 
-  // Prevent duplicate questions.
+  // 7. Prevent duplicate questions.
   if (new Set(questionIds).size !== questionIds.length) {
     throw new Error("DUPLICATE_QUESTION_IDS");
   }
 
-  // Prevent duplicate sequences.
+  // 8. Prevent duplicate sequences.
   if (new Set(sequences).size !== sequences.length) {
     throw new Error("DUPLICATE_SEQUENCES");
   }
 
-  // Ensure sequence starts at 1 and has no gaps.
+  // 9. Ensure sequence starts at 1 and has no gaps.
   const sortedSequences = [...sequences].sort((a, b) => a - b);
 
   const validSequences = sortedSequences.every(
@@ -116,7 +153,7 @@ export async function validateTeamAssignment(data: AssignmentInput) {
     throw new Error("INVALID_SEQUENCE");
   }
 
-  // Validate required question count.
+  // 10. Validate required question count.
   const requiredCount =
     round.settings.questionsPerTeam ?? round.settings.questionCount;
 
@@ -124,19 +161,17 @@ export async function validateTeamAssignment(data: AssignmentInput) {
     throw new Error("INCORRECT_QUESTION_COUNT");
   }
 
-  // Resolve correct question model.
+  // 11. Resolve the correct question model.
   const QuestionModel = getQuestionModel(data.roundNumber);
 
   const objectIds = questionIds.map((id) => new Types.ObjectId(id));
 
-  // Verify that all questions exist and are active.
-  const validQuestions = await QuestionModel.find({
-    _id: { $in: objectIds },
-    eventId: data.eventId,
-    status: "active",
-  })
-    .select("_id")
-    .lean();
+  // 12. Verify that all questions exist and are active.
+  const validQuestions = await findValidQuestions(
+    data.roundNumber,
+    data.eventId,
+    objectIds,
+  );
 
   if (validQuestions.length !== questionIds.length) {
     throw new Error("INVALID_OR_INACTIVE_QUESTIONS");

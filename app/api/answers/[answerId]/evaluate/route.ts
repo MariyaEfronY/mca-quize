@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import mongoose, { type Model } from "mongoose";
+import mongoose from "mongoose";
 
 import connectDB from "@/lib/mongodb";
 import { requireEventAccess } from "@/lib/auth";
@@ -17,15 +17,54 @@ type Context = {
   params: Promise<{ answerId: string }>;
 };
 
-const questionModels: Record<string, Model<any>> = {
-  Round1Question,
-  Round2Question,
-  Round3Question,
-};
-
 const validOptions = ["A", "B", "C", "D"] as const;
 
 type SelectedOption = (typeof validOptions)[number];
+
+interface QuestionEvaluationData {
+  correctOption: SelectedOption;
+  marks: number;
+}
+
+function isSelectedOption(value: unknown): value is SelectedOption {
+  return (
+    typeof value === "string" && validOptions.some((option) => option === value)
+  );
+}
+
+async function getQuestionForEvaluation(
+  questionModel: string,
+  questionId: mongoose.Types.ObjectId,
+  eventId: mongoose.Types.ObjectId,
+): Promise<QuestionEvaluationData | null> {
+  const filter = {
+    _id: questionId,
+    eventId,
+  };
+
+  switch (questionModel) {
+    case "Round1Question":
+      return Round1Question.findOne(filter)
+        .select("correctOption marks")
+        .lean<QuestionEvaluationData>()
+        .exec();
+
+    case "Round2Question":
+      return Round2Question.findOne(filter)
+        .select("correctOption marks")
+        .lean<QuestionEvaluationData>()
+        .exec();
+
+    case "Round3Question":
+      return Round3Question.findOne(filter)
+        .select("correctOption marks")
+        .lean<QuestionEvaluationData>()
+        .exec();
+
+    default:
+      return null;
+  }
+}
 
 export async function PATCH(request: NextRequest, context: Context) {
   try {
@@ -40,10 +79,14 @@ export async function PATCH(request: NextRequest, context: Context) {
       );
     }
 
-    const body = await request.json();
-    const selectedOption = body.selectedOption;
+    const body: unknown = await request.json();
 
-    if (!validOptions.includes(selectedOption as SelectedOption)) {
+    const selectedOption =
+      typeof body === "object" && body !== null && "selectedOption" in body
+        ? body.selectedOption
+        : undefined;
+
+    if (!isSelectedOption(selectedOption)) {
       return NextResponse.json(
         {
           success: false,
@@ -87,23 +130,18 @@ export async function PATCH(request: NextRequest, context: Context) {
       );
     }
 
-    const QuestionModel = questionModels[answer.questionModel];
-
-    if (!QuestionModel) {
-      return NextResponse.json(
-        { success: false, message: "Invalid question model" },
-        { status: 400 },
-      );
-    }
-
-    const question = await QuestionModel.findOne({
-      _id: answer.questionId,
-      eventId: answer.eventId,
-    });
+    const question = await getQuestionForEvaluation(
+      answer.questionModel,
+      answer.questionId,
+      answer.eventId,
+    );
 
     if (!question) {
       return NextResponse.json(
-        { success: false, message: "Question not found" },
+        {
+          success: false,
+          message: "Question not found or invalid question model",
+        },
         { status: 404 },
       );
     }

@@ -1,4 +1,4 @@
-import type { Model } from "mongoose";
+import mongoose from "mongoose";
 
 import RoundConfig from "@/models/RoundConfig";
 import Team from "@/models/Team";
@@ -19,24 +19,94 @@ export interface RoundReadinessResult {
   };
 }
 
-// Common model type for all three rounds.
-const questionModels: Record<number, Model<any>> = {
-  1: Round1Question,
-  2: Round2Question,
-  3: Round3Question,
-};
+type RoundNumber = 1 | 2 | 3;
+
+// ==========================================
+// COUNT ACTIVE QUESTIONS
+// ==========================================
+
+async function countActiveQuestions(
+  roundNumber: RoundNumber,
+  eventId: mongoose.Types.ObjectId,
+): Promise<number> {
+  const filter = {
+    eventId,
+    status: "active" as const,
+  };
+
+  switch (roundNumber) {
+    case 1:
+      return Round1Question.countDocuments(filter).exec();
+
+    case 2:
+      return Round2Question.countDocuments(filter).exec();
+
+    case 3:
+      return Round3Question.countDocuments(filter).exec();
+  }
+}
+
+// ==========================================
+// COUNT EXISTING ASSIGNED QUESTIONS
+// ==========================================
+
+async function countExistingAssignedQuestions(
+  roundNumber: RoundNumber,
+  eventId: mongoose.Types.ObjectId,
+  questionIds: mongoose.Types.ObjectId[],
+): Promise<number> {
+  const filter = {
+    _id: {
+      $in: questionIds,
+    },
+    eventId,
+  };
+
+  switch (roundNumber) {
+    case 1:
+      return Round1Question.countDocuments(filter).exec();
+
+    case 2:
+      return Round2Question.countDocuments(filter).exec();
+
+    case 3:
+      return Round3Question.countDocuments(filter).exec();
+  }
+}
+
+// ==========================================
+// VALIDATE ROUND READINESS
+// ==========================================
 
 export async function validateRoundReadiness(
   eventId: string,
-  roundNumber: 1 | 2 | 3,
+  roundNumber: RoundNumber,
 ): Promise<RoundReadinessResult> {
   const errors: string[] = [];
 
-  // Validate round configuration.
+  if (!mongoose.Types.ObjectId.isValid(eventId)) {
+    return {
+      ready: false,
+      errors: ["Invalid event ID."],
+      details: {
+        activeTeams: 0,
+        activeQuestions: 0,
+        assignments: 0,
+        roundNumber,
+      },
+    };
+  }
+
+  const eventObjectId = new mongoose.Types.ObjectId(eventId);
+
+  // 1. Validate round configuration.
+
   const round = await RoundConfig.findOne({
-    eventId,
+    eventId: eventObjectId,
     roundNumber,
-  });
+  })
+    .lean()
+    .exec();
 
   if (!round) {
     return {
@@ -51,51 +121,49 @@ export async function validateRoundReadiness(
     };
   }
 
-  // Get active teams.
+  // 2. Get active teams.
+
   const teams = await Team.find({
-    eventId,
+    eventId: eventObjectId,
     status: "active",
   })
     .select("_id")
-    .lean();
+    .lean()
+    .exec();
 
   if (teams.length === 0) {
     errors.push("No active teams are registered.");
   }
 
-  // Resolve the correct question model.
-  const QuestionModel = questionModels[roundNumber];
+  // 3. Count active questions.
 
-  if (!QuestionModel) {
-    throw new Error("INVALID_ROUND");
+  const activeQuestions = await countActiveQuestions(
+    roundNumber,
+    eventObjectId,
+  );
+
+  if (activeQuestions === 0) {
+    errors.push("No active questions are available for this round.");
   }
 
-  // Count active questions.
-  const activeQuestions = await QuestionModel.countDocuments({
-    eventId,
-    status: "active",
-  });
+  // 4. Retrieve team assignments.
 
-  if (activeQuestions < round.settings.questionCount) {
-    errors.push(
-      `Required ${round.settings.questionCount} questions, but only ${activeQuestions} active questions exist.`,
-    );
-  }
-
-  // Retrieve team assignments.
   const assignments = await TeamAssignment.find({
-    eventId,
+    eventId: eventObjectId,
     roundNumber,
     status: {
       $in: ["assigned", "locked"],
     },
-  }).lean();
+  })
+    .lean()
+    .exec();
 
   if (assignments.length < teams.length) {
     errors.push("Not all active teams have question assignments.");
   }
 
-  // Verify every active team has an assignment.
+  // 5. Verify every active team has an assignment.
+
   const assignedTeamIds = new Set(
     assignments.map((assignment) => assignment.teamId.toString()),
   );
@@ -108,36 +176,51 @@ export async function validateRoundReadiness(
     }
   }
 
-  // Validate questions assigned to each team.
-  const requiredPerTeam =
-    round.settings.questionsPerTeam ?? round.settings.questionCount;
+  // 6. Validate that every assignment contains questions.
 
   for (const assignment of assignments) {
-    if (assignment.questions.length !== requiredPerTeam) {
+    if (!assignment.questions || assignment.questions.length === 0) {
       errors.push(
-        `Team ${assignment.teamId.toString()} has an incorrect number of assigned questions.`,
+        `Team ${assignment.teamId.toString()} has no assigned questions.`,
       );
     }
   }
 
-  // Collect all assigned question IDs.
+  // 7. Collect all assigned question IDs.
+
   const questionIds = assignments.flatMap((assignment) =>
     assignment.questions.map((question) => question.questionId),
   );
 
-  // Remove duplicate question IDs.
+  // 8. Validate and deduplicate ObjectIds.
+
   const uniqueQuestionIds = [
-    ...new Map(questionIds.map((id) => [id.toString(), id])).values(),
+    ...new Map(
+      questionIds
+        .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+        .map((id) => {
+          const objectId = new mongoose.Types.ObjectId(String(id));
+
+          return [objectId.toString(), objectId] as const;
+        }),
+    ).values(),
   ];
 
-  // Verify assigned questions exist and belong to the event.
+  if (
+    uniqueQuestionIds.length !==
+    new Set(questionIds.map((id) => String(id))).size
+  ) {
+    errors.push("Some assigned question IDs are invalid.");
+  }
+
+  // 9. Verify assigned questions exist and belong to this event.
+
   if (uniqueQuestionIds.length > 0) {
-    const existingQuestions = await QuestionModel.countDocuments({
-      _id: {
-        $in: uniqueQuestionIds,
-      },
-      eventId,
-    });
+    const existingQuestions = await countExistingAssignedQuestions(
+      roundNumber,
+      eventObjectId,
+      uniqueQuestionIds,
+    );
 
     if (existingQuestions !== uniqueQuestionIds.length) {
       errors.push(
@@ -145,6 +228,8 @@ export async function validateRoundReadiness(
       );
     }
   }
+
+  // 10. Return readiness result.
 
   return {
     ready: errors.length === 0,

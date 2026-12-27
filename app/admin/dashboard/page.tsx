@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
 import {
@@ -23,28 +23,44 @@ export default function DashboardPage() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
-    async function loadDashboard() {
+    const loadDashboard = useCallback(async (isCancelled?: () => boolean) => {
+        if (isCancelled?.()) return;
+
         setLoading(true);
         setError("");
 
         try {
             const response = await getEvents();
+            if (isCancelled?.()) return;
 
             setEvents(response.events || []);
         } catch (err) {
+            if (isCancelled?.()) return;
+
             setError(
                 err instanceof Error
                     ? err.message
                     : "Unable to load dashboard data.",
             );
         } finally {
-            setLoading(false);
+            if (!isCancelled?.()) {
+                setLoading(false);
+            }
         }
-    }
+    }, []);
 
     useEffect(() => {
-        loadDashboard();
-    }, []);
+        let cancelled = false;
+
+        const timer = window.setTimeout(() => {
+            void loadDashboard(() => cancelled);
+        }, 0);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [loadDashboard]);
 
     const activeEvents = events.filter(
         (event) => event.status === "ongoing",
@@ -82,7 +98,7 @@ export default function DashboardPage() {
     ];
 
     return (
-        <div className="mx-auto max-w-7xl space-y-8">
+        <div className="mx-auto max-w-7xl space-y-8 text-slate-900 [color-scheme:light]">
 
             {/* Page heading */}
             <section className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
@@ -97,12 +113,13 @@ export default function DashboardPage() {
                     </h1>
 
                     <p className="mt-2 text-sm text-slate-500">
-                        Welcome back, {admin?.name}. Here's your competition overview.
+                        Welcome back, {admin?.name}. Here&apos;s your competition overview.
                     </p>
                 </div>
 
                 <button
-                    onClick={loadDashboard}
+                    type="button"
+                    onClick={() => void loadDashboard()}
                     disabled={loading}
                     className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
                 >

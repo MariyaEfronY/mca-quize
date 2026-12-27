@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
     AlertCircle,
     CheckCircle2,
@@ -39,6 +39,7 @@ interface ConfirmResponse {
 interface UploadedMedia {
     id: string;
     fileName: string;
+    mediaType: "question" | "option";
     s3Key: string;
     previewUrl: string;
     uploadedAt: string;
@@ -51,7 +52,6 @@ export default function MediaManagementPage() {
     const [eventId, setEventId] = useState("");
 
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
-    const [previewUrl, setPreviewUrl] = useState("");
 
     const [mediaType, setMediaType] = useState<
         "question" | "option"
@@ -65,16 +65,31 @@ export default function MediaManagementPage() {
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
 
+    const previewUrl = useMemo(() => {
+        if (!selectedFile) return "";
+        return URL.createObjectURL(selectedFile);
+    }, [selectedFile]);
+
     useEffect(() => {
+        if (!previewUrl) return;
+        return () => URL.revokeObjectURL(previewUrl);
+    }, [previewUrl]);
+
+    useEffect(() => {
+        let cancelled = false;
+
         async function loadEvents() {
             try {
                 const response = await getEvents();
+                if (cancelled) return;
+
                 setEvents(response.events || []);
 
                 if (response.events?.length) {
                     setEventId(response.events[0]._id);
                 }
             } catch (err) {
+                if (cancelled) return;
                 setError(
                     err instanceof Error
                         ? err.message
@@ -83,20 +98,12 @@ export default function MediaManagementPage() {
             }
         }
 
-        loadEvents();
+        void loadEvents();
+
+        return () => {
+            cancelled = true;
+        };
     }, []);
-
-    useEffect(() => {
-        if (!selectedFile) {
-            setPreviewUrl("");
-            return;
-        }
-
-        const url = URL.createObjectURL(selectedFile);
-        setPreviewUrl(url);
-
-        return () => URL.revokeObjectURL(url);
-    }, [selectedFile]);
 
     function selectFile(file?: File) {
         setError("");
@@ -196,8 +203,9 @@ export default function MediaManagementPage() {
                 {
                     id: uploadInfo.mediaId || uploadInfo.s3Key,
                     fileName: selectedFile.name,
+                    mediaType,
                     s3Key: uploadInfo.s3Key,
-                    previewUrl: previewUrl,
+                    previewUrl,
                     uploadedAt: new Date().toISOString(),
                 },
                 ...previous,
@@ -242,7 +250,7 @@ export default function MediaManagementPage() {
     }
 
     return (
-        <main className="mx-auto max-w-7xl space-y-8 p-6">
+        <main className="mx-auto max-w-7xl space-y-8 p-6 text-slate-900 [color-scheme:light]">
             <header>
                 <p className="text-sm font-semibold text-indigo-600">
                     ASSET MANAGEMENT
@@ -259,14 +267,14 @@ export default function MediaManagementPage() {
 
             {error && (
                 <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                    <AlertCircle size={18} />
+                    <AlertCircle size={18} className="shrink-0" />
                     {error}
                 </div>
             )}
 
             {message && (
                 <div className="flex items-start gap-2 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700">
-                    <CheckCircle2 size={18} />
+                    <CheckCircle2 size={18} className="shrink-0" />
                     {message}
                 </div>
             )}
@@ -285,7 +293,7 @@ export default function MediaManagementPage() {
                     <p className="mt-4 text-sm text-gray-500">Question Images</p>
                     <p className="mt-2 text-3xl font-bold text-gray-900">
                         {uploadedMedia.filter(
-                            (media) => media.id.startsWith("question")
+                            (media) => media.mediaType === "question"
                         ).length}
                     </p>
                 </div>
@@ -313,12 +321,18 @@ export default function MediaManagementPage() {
                         <select
                             value={eventId}
                             onChange={(event) => setEventId(event.target.value)}
-                            className="w-full rounded-xl border border-gray-300 px-4 py-3 text-sm"
+                            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900"
                         >
-                            <option value="">Select event</option>
+                            <option value="" className="bg-white text-gray-900">
+                                Select event
+                            </option>
 
                             {events.map((event) => (
-                                <option key={event._id} value={event._id}>
+                                <option
+                                    key={event._id}
+                                    value={event._id}
+                                    className="bg-white text-gray-900"
+                                >
                                     {event.eventName}
                                 </option>
                             ))}
@@ -337,10 +351,14 @@ export default function MediaManagementPage() {
                                     event.target.value as "question" | "option"
                                 )
                             }
-                            className="w-full rounded-xl border border-gray-300 px-4 py-3 text-sm"
+                            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900"
                         >
-                            <option value="question">Question Image</option>
-                            <option value="option">Option Image</option>
+                            <option value="question" className="bg-white text-gray-900">
+                                Question Image
+                            </option>
+                            <option value="option" className="bg-white text-gray-900">
+                                Option Image
+                            </option>
                         </select>
                     </div>
                 </div>
@@ -387,6 +405,7 @@ export default function MediaManagementPage() {
                                 </div>
 
                                 <button
+                                    type="button"
                                     onClick={removeSelectedFile}
                                     disabled={uploading}
                                     className="rounded-lg p-2 text-gray-500 hover:bg-red-50 hover:text-red-600"
@@ -426,7 +445,8 @@ export default function MediaManagementPage() {
                 )}
 
                 <button
-                    onClick={uploadMedia}
+                    type="button"
+                    onClick={() => void uploadMedia()}
                     disabled={!selectedFile || !eventId || uploading}
                     className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
                 >
@@ -483,8 +503,9 @@ export default function MediaManagementPage() {
                                     </p>
 
                                     <button
-                                        onClick={() => copyMediaKey(media.s3Key)}
-                                        className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-semibold hover:bg-gray-50"
+                                        type="button"
+                                        onClick={() => void copyMediaKey(media.s3Key)}
+                                        className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50"
                                     >
                                         <Copy size={15} />
                                         Copy S3 Key

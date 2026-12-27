@@ -66,7 +66,7 @@ const statusStyles: Record<Question["status"], string> = {
 };
 
 const controlClass =
-    "rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
+    "rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 [color-scheme:light] placeholder:text-slate-400 outline-none transition focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 disabled:cursor-not-allowed disabled:bg-slate-100";
 
 function ContentDisplay({ content }: { content: QuestionContent }) {
     return (
@@ -122,7 +122,9 @@ export default function QuestionRoundManager({
 
     const limit = 10;
 
-    const fetchQuestions = useCallback(async () => {
+    const fetchQuestions = useCallback(async (isCancelled?: () => boolean) => {
+        if (isCancelled?.()) return;
+
         if (!eventId) {
             setError(
                 "No event selected. Return to Question Management and select an event."
@@ -153,6 +155,8 @@ export default function QuestionRoundManager({
 
             const result = await response.json();
 
+            if (isCancelled?.()) return;
+
             if (!response.ok || !result.success) {
                 throw new Error(
                     result.message || "Unable to retrieve questions."
@@ -163,16 +167,28 @@ export default function QuestionRoundManager({
             setTotal(result.pagination?.total || 0);
             setTotalPages(result.pagination?.totalPages || 1);
         } catch (err) {
+            if (isCancelled?.()) return;
             setError(
                 err instanceof Error ? err.message : "Something went wrong."
             );
         } finally {
-            setLoading(false);
+            if (!isCancelled?.()) {
+                setLoading(false);
+            }
         }
     }, [eventId, roundNumber, page, status]);
 
     useEffect(() => {
-        fetchQuestions();
+        let cancelled = false;
+
+        const timer = window.setTimeout(() => {
+            void fetchQuestions(() => cancelled);
+        }, 0);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
     }, [fetchQuestions]);
 
     const handleArchive = async (question: Question) => {
@@ -233,7 +249,7 @@ export default function QuestionRoundManager({
 
     if (!eventId) {
         return (
-            <div className="mx-auto max-w-2xl rounded-2xl border border-amber-200 bg-amber-50 p-6 shadow-sm">
+            <div className="mx-auto max-w-2xl rounded-2xl border border-amber-200 bg-amber-50 p-6 text-slate-900 shadow-sm [color-scheme:light]">
                 <div className="flex items-start gap-3">
                     <AlertCircle
                         size={20}
@@ -260,7 +276,7 @@ export default function QuestionRoundManager({
     }
 
     return (
-        <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 text-slate-900 [color-scheme:light] sm:px-6 lg:px-8">
             {/* HEADER */}
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
                 <div>
@@ -281,7 +297,7 @@ export default function QuestionRoundManager({
 
                 <button
                     type="button"
-                    onClick={fetchQuestions}
+                    onClick={() => void fetchQuestions()}
                     disabled={loading}
                     className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -336,10 +352,18 @@ export default function QuestionRoundManager({
                     }}
                     className={`${controlClass} font-medium text-slate-700`}
                 >
-                    <option value="all">All Status</option>
-                    <option value="draft">Draft</option>
-                    <option value="active">Active</option>
-                    <option value="archived">Archived</option>
+                    <option value="all" className="bg-white text-slate-900">
+                        All Status
+                    </option>
+                    <option value="draft" className="bg-white text-slate-900">
+                        Draft
+                    </option>
+                    <option value="active" className="bg-white text-slate-900">
+                        Active
+                    </option>
+                    <option value="archived" className="bg-white text-slate-900">
+                        Archived
+                    </option>
                 </select>
             </div>
 
@@ -428,7 +452,7 @@ export default function QuestionRoundManager({
                                         <button
                                             type="button"
                                             onClick={() =>
-                                                handleArchive(question)
+                                                void handleArchive(question)
                                             }
                                             disabled={
                                                 archiving === question._id
@@ -483,15 +507,15 @@ export default function QuestionRoundManager({
                                                     <div
                                                         key={option.optionKey}
                                                         className={`rounded-xl border p-4 transition ${isCorrect
-                                                                ? "border-emerald-300 bg-emerald-50/70"
-                                                                : "border-slate-200 bg-slate-50/40"
+                                                            ? "border-emerald-300 bg-emerald-50/70"
+                                                            : "border-slate-200 bg-slate-50/40"
                                                             }`}
                                                     >
                                                         <div className="mb-2.5 flex items-center justify-between gap-2">
                                                             <span
                                                                 className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold ${isCorrect
-                                                                        ? "bg-emerald-600 text-white"
-                                                                        : "bg-white text-slate-700 ring-1 ring-slate-200"
+                                                                    ? "bg-emerald-600 text-white"
+                                                                    : "bg-white text-slate-700 ring-1 ring-slate-200"
                                                                     }`}
                                                             >
                                                                 {

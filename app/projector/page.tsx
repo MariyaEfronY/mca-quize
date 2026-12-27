@@ -42,7 +42,7 @@ interface ProjectorData {
 }
 
 export default function ProjectorPage() {
-    const [roundNumber, setRoundNumber] = useState(1);
+    const [roundNumber] = useState(1);
     const [projectorToken, setProjectorToken] = useState("");
     const [data, setData] = useState<ProjectorData | null>(null);
     const [error, setError] = useState("");
@@ -72,23 +72,34 @@ export default function ProjectorPage() {
     }, [projectorToken, roundNumber]);
 
     useEffect(() => {
-        const token = new URLSearchParams(window.location.search).get("token");
+        const timer = window.setTimeout(() => {
+            const token = new URLSearchParams(window.location.search).get("token");
 
-        if (token) {
-            setProjectorToken(token);
-        } else {
-            setError("Projector access token is missing.");
-        }
+            if (token) {
+                setProjectorToken(token);
+            } else {
+                setError("Projector access token is missing.");
+            }
+        }, 0);
+
+        return () => window.clearTimeout(timer);
     }, []);
 
     useEffect(() => {
         if (!projectorToken) return;
 
-        loadProjectorData();
+        const initialTimer = window.setTimeout(() => {
+            void loadProjectorData();
+        }, 0);
 
-        const interval = window.setInterval(loadProjectorData, 2000);
+        const interval = window.setInterval(() => {
+            void loadProjectorData();
+        }, 2000);
 
-        return () => window.clearInterval(interval);
+        return () => {
+            window.clearTimeout(initialTimer);
+            window.clearInterval(interval);
+        };
     }, [projectorToken, roundNumber, loadProjectorData]);
 
     async function enterFullscreen() {

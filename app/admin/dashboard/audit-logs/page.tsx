@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
     Activity,
     AlertCircle,
@@ -53,9 +53,16 @@ const ACTION_TYPES = [
     "evaluate",
 ];
 
+function getAdminName(log: AuditLog) {
+    if (typeof log.adminId === "object" && log.adminId !== null) {
+        return log.adminId.name || log.adminId.email || "Unknown Admin";
+    }
+
+    return log.adminName || log.adminEmail || "Unknown Admin";
+}
+
 export default function AuditLogsPage() {
     const [logs, setLogs] = useState<AuditLog[]>([]);
-    const [filteredLogs, setFilteredLogs] = useState<AuditLog[]>([]);
 
     const [search, setSearch] = useState("");
     const [actionFilter, setActionFilter] = useState("all");
@@ -65,7 +72,9 @@ export default function AuditLogsPage() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
-    const loadLogs = useCallback(async () => {
+    const loadLogs = useCallback(async (isCancelled?: () => boolean) => {
+        if (isCancelled?.()) return;
+
         try {
             setLoading(true);
             setError("");
@@ -74,23 +83,37 @@ export default function AuditLogsPage() {
                 "/api/admin/audit-logs"
             );
 
+            if (isCancelled?.()) return;
+
             setLogs(response.logs || response.auditLogs || []);
         } catch (err) {
+            if (isCancelled?.()) return;
             setError(
                 err instanceof Error
                     ? err.message
                     : "Unable to load audit logs."
             );
         } finally {
-            setLoading(false);
+            if (!isCancelled?.()) {
+                setLoading(false);
+            }
         }
     }, []);
 
     useEffect(() => {
-        loadLogs();
+        let cancelled = false;
+
+        const timer = window.setTimeout(() => {
+            void loadLogs(() => cancelled);
+        }, 0);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
     }, [loadLogs]);
 
-    useEffect(() => {
+    const filteredLogs = useMemo(() => {
         let result = [...logs];
 
         if (actionFilter !== "all") {
@@ -103,10 +126,7 @@ export default function AuditLogsPage() {
             const keyword = search.toLowerCase();
 
             result = result.filter((log) => {
-                const admin =
-                    typeof log.adminId === "object"
-                        ? `${log.adminId.name || ""} ${log.adminId.email || ""}`
-                        : `${log.adminName || ""} ${log.adminEmail || ""}`;
+                const admin = getAdminName(log);
 
                 return [
                     log.action,
@@ -141,16 +161,8 @@ export default function AuditLogsPage() {
             );
         }
 
-        setFilteredLogs(result);
+        return result;
     }, [logs, search, actionFilter, startDate, endDate]);
-
-    function getAdminName(log: AuditLog) {
-        if (typeof log.adminId === "object") {
-            return log.adminId.name || log.adminId.email || "Unknown Admin";
-        }
-
-        return log.adminName || log.adminEmail || "Unknown Admin";
-    }
 
     function getActionColor(action: string) {
         const value = action.toLowerCase();
@@ -227,11 +239,11 @@ export default function AuditLogsPage() {
     }
 
     return (
-        <main className="mx-auto max-w-7xl space-y-8 p-6">
+        <main className="mx-auto max-w-7xl space-y-8 p-6 text-gray-900 [color-scheme:light]">
             <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                 <div>
                     <p className="text-sm font-semibold text-indigo-600">
-                        SECURITY & MONITORING
+                        SECURITY &amp; MONITORING
                     </p>
 
                     <h1 className="mt-1 text-3xl font-bold text-gray-900">
@@ -245,15 +257,17 @@ export default function AuditLogsPage() {
 
                 <div className="flex gap-3">
                     <button
-                        onClick={loadLogs}
+                        type="button"
+                        onClick={() => void loadLogs()}
                         disabled={loading}
-                        className="flex items-center gap-2 rounded-xl border border-gray-200 px-4 py-3 text-sm font-semibold hover:bg-gray-50 disabled:opacity-50"
+                        className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                     >
                         <RefreshCw size={16} />
                         Refresh
                     </button>
 
                     <button
+                        type="button"
                         onClick={exportCSV}
                         disabled={!filteredLogs.length}
                         className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
@@ -311,17 +325,17 @@ export default function AuditLogsPage() {
                             value={search}
                             onChange={(event) => setSearch(event.target.value)}
                             placeholder="Search activity..."
-                            className="w-full rounded-xl border border-gray-300 py-3 pl-10 pr-3 text-sm outline-none focus:border-indigo-500"
+                            className="w-full rounded-xl border border-gray-300 bg-white py-3 pl-10 pr-3 text-sm text-gray-900 outline-none focus:border-indigo-500"
                         />
                     </div>
 
                     <select
                         value={actionFilter}
                         onChange={(event) => setActionFilter(event.target.value)}
-                        className="rounded-xl border border-gray-300 px-3 py-3 text-sm"
+                        className="rounded-xl border border-gray-300 bg-white px-3 py-3 text-sm text-gray-900"
                     >
                         {ACTION_TYPES.map((action) => (
-                            <option key={action} value={action}>
+                            <option key={action} value={action} className="bg-white text-gray-900">
                                 {action === "all"
                                     ? "All Actions"
                                     : action.toUpperCase()}
@@ -333,18 +347,19 @@ export default function AuditLogsPage() {
                         type="date"
                         value={startDate}
                         onChange={(event) => setStartDate(event.target.value)}
-                        className="rounded-xl border border-gray-300 px-3 py-3 text-sm"
+                        className="rounded-xl border border-gray-300 bg-white px-3 py-3 text-sm text-gray-900"
                     />
 
                     <input
                         type="date"
                         value={endDate}
                         onChange={(event) => setEndDate(event.target.value)}
-                        className="rounded-xl border border-gray-300 px-3 py-3 text-sm"
+                        className="rounded-xl border border-gray-300 bg-white px-3 py-3 text-sm text-gray-900"
                     />
                 </div>
 
                 <button
+                    type="button"
                     onClick={() => {
                         setSearch("");
                         setActionFilter("all");
@@ -380,7 +395,7 @@ export default function AuditLogsPage() {
                         <table className="w-full min-w-[850px] text-left text-sm">
                             <thead className="bg-gray-50 text-xs uppercase text-gray-500">
                                 <tr>
-                                    <th className="px-5 py-4">Date & Time</th>
+                                    <th className="px-5 py-4">Date &amp; Time</th>
                                     <th className="px-5 py-4">Administrator</th>
                                     <th className="px-5 py-4">Action</th>
                                     <th className="px-5 py-4">Description</th>

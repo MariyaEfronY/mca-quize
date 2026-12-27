@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
+import { z } from "zod";
 
 import connectDB from "@/lib/mongodb";
 import { requireEventAccess } from "@/lib/auth";
@@ -11,159 +12,243 @@ import Round1Question from "@/models/Round1Question";
 import Round2Question from "@/models/Round2Question";
 import Round3Question from "@/models/Round3Question";
 
-import type { Model } from "mongoose";
-
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type OptionKey = "A" | "B" | "C" | "D";
-
-interface ImportQuestion {
-  questionNumber: number;
-  question: {
-    type: "text";
-    text: string;
-    image: null;
-  };
-  options: {
-    optionKey: OptionKey;
-    type: "text";
-    text: string;
-    image: null;
-  }[];
-  correctOption: OptionKey;
-  expectedAnswer: string;
-  marks: number;
-  status?: "draft";
-}
-
-const questionModels: Record<number, Model<any>> = {
-  1: Round1Question,
-  2: Round2Question,
-  3: Round3Question,
-};
+type RoundNumber = 1 | 2 | 3;
 
 const OPTION_KEYS: OptionKey[] = ["A", "B", "C", "D"];
 
-function validateQuestion(question: ImportQuestion): string[] {
-  const errors: string[] = [];
+// ==========================================
+// IMPORT VALIDATION
+// ==========================================
 
-  if (
-    !Number.isInteger(question.questionNumber) ||
-    question.questionNumber < 1
-  ) {
-    errors.push("Invalid question number.");
-  }
+const importOptionSchema = z.object({
+  optionKey: z.enum(["A", "B", "C", "D"]),
+  type: z.literal("text"),
+  text: z.string().trim().min(1).max(2000),
+  image: z.null(),
+});
 
-  if (
-    !question.question ||
-    question.question.type !== "text" ||
-    typeof question.question.text !== "string" ||
-    !question.question.text.trim() ||
-    question.question.image !== null
-  ) {
-    errors.push("Question must contain text only.");
-  }
+const importQuestionSchema = z
+  .object({
+    questionNumber: z.number().int().positive(),
 
-  if (!Array.isArray(question.options) || question.options.length !== 4) {
-    errors.push("Exactly four options are required.");
-  } else {
+    question: z.object({
+      type: z.literal("text"),
+      text: z.string().trim().min(1).max(2000),
+      image: z.null(),
+    }),
+
+    options: z.array(importOptionSchema).length(4),
+
+    correctOption: z.enum(["A", "B", "C", "D"]),
+
+    expectedAnswer: z.string().trim().min(1).max(1000),
+
+    marks: z.number().finite().min(0),
+
+    status: z.literal("draft").optional(),
+  })
+  .superRefine((question, ctx) => {
     const optionKeys = question.options.map((option) => option.optionKey);
 
     if (
       new Set(optionKeys).size !== 4 ||
       !OPTION_KEYS.every((key) => optionKeys.includes(key))
     ) {
-      errors.push("Options A, B, C and D are required.");
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["options"],
+        message: "Options A, B, C and D are required exactly once.",
+      });
     }
+  });
 
-    for (const option of question.options) {
-      if (
-        option.type !== "text" ||
-        typeof option.text !== "string" ||
-        !option.text.trim() ||
-        option.image !== null
-      ) {
-        errors.push(`Option ${option.optionKey} must contain text only.`);
-      }
+const importRequestSchema = z.object({
+  eventId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+
+  roundNumber: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+
+  questions: z.array(importQuestionSchema).min(1).max(500),
+});
+
+type ImportQuestion = z.infer<typeof importQuestionSchema>;
+
+// ==========================================
+// VALIDATION HELPER
+// ==========================================
+
+function validateQuestions(questions: unknown[]) {
+  const validationErrors: {
+    row: number;
+    errors: string[];
+  }[] = [];
+
+  const validQuestions: ImportQuestion[] = [];
+
+  questions.forEach((question, index) => {
+    const result = importQuestionSchema.safeParse(question);
+
+    if (!result.success) {
+      validationErrors.push({
+        row: index + 1,
+        errors: result.error.issues.map((issue) => {
+          const field = issue.path.join(".");
+          return field ? `${field}: ${issue.message}` : issue.message;
+        }),
+      });
+    } else {
+      validQuestions.push(result.data);
     }
-  }
+  });
 
-  if (!OPTION_KEYS.includes(question.correctOption)) {
-    errors.push("Invalid correct option.");
-  }
-
-  if (
-    typeof question.expectedAnswer !== "string" ||
-    !question.expectedAnswer.trim()
-  ) {
-    errors.push("Expected answer is required.");
-  }
-
-  if (
-    typeof question.marks !== "number" ||
-    !Number.isFinite(question.marks) ||
-    question.marks < 0
-  ) {
-    errors.push("Marks must be zero or greater.");
-  }
-
-  return errors;
+  return {
+    validQuestions,
+    validationErrors,
+  };
 }
+
+// ==========================================
+// FIND EXISTING QUESTION NUMBERS
+// ==========================================
+
+async function findExistingQuestionNumbers(
+  roundNumber: RoundNumber,
+  eventId: string,
+  questionNumbers: number[],
+): Promise<number[]> {
+  const filter = {
+    eventId,
+    questionNumber: {
+      $in: questionNumbers,
+    },
+  };
+
+  switch (roundNumber) {
+    case 1: {
+      const existing = await Round1Question.find(filter)
+        .select("questionNumber")
+        .lean()
+        .exec();
+
+      return existing.map((question) => question.questionNumber);
+    }
+
+    case 2: {
+      const existing = await Round2Question.find(filter)
+        .select("questionNumber")
+        .lean()
+        .exec();
+
+      return existing.map((question) => question.questionNumber);
+    }
+
+    case 3: {
+      const existing = await Round3Question.find(filter)
+        .select("questionNumber")
+        .lean()
+        .exec();
+
+      return existing.map((question) => question.questionNumber);
+    }
+  }
+}
+
+// ==========================================
+// INSERT ROUND QUESTIONS
+// ==========================================
+
+async function insertRoundQuestions(
+  roundNumber: RoundNumber,
+  documents: {
+    eventId: mongoose.Types.ObjectId;
+    roundConfigId: mongoose.Types.ObjectId;
+    questionNumber: number;
+    question: {
+      type: "text";
+      text: string;
+      image: null;
+    };
+    options: {
+      optionKey: OptionKey;
+      type: "text";
+      text: string;
+      image: null;
+    }[];
+    correctOption: OptionKey;
+    expectedAnswer: string;
+    marks: number;
+    status: "draft";
+  }[],
+) {
+  switch (roundNumber) {
+    case 1:
+      return Round1Question.insertMany(documents, {
+        ordered: true,
+      });
+
+    case 2:
+      return Round2Question.insertMany(documents, {
+        ordered: true,
+      });
+
+    case 3:
+      return Round3Question.insertMany(documents, {
+        ordered: true,
+      });
+  }
+}
+
+// ==========================================
+// ERROR HELPERS
+// ==========================================
+
+function getErrorCode(error: unknown): number | undefined {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "number"
+  ) {
+    return error.code;
+  }
+
+  return undefined;
+}
+
+// ==========================================
+// IMPORT QUESTIONS API
+// ==========================================
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    // 1. Parse request body.
+    const body: unknown = await request.json();
 
-    // 1. Validate event ID.
-    const { eventId, roundNumber, questions } = body;
+    const validation = importRequestSchema.safeParse(body);
 
-    if (
-      typeof eventId !== "string" ||
-      !mongoose.Types.ObjectId.isValid(eventId)
-    ) {
+    if (!validation.success) {
       return NextResponse.json(
         {
           success: false,
-          message: "Invalid event ID.",
+          message: "Invalid import data.",
+          errors: validation.error.flatten(),
         },
         { status: 400 },
       );
     }
 
-    // 2. Validate selected round.
-    if (!Number.isInteger(roundNumber) || ![1, 2, 3].includes(roundNumber)) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Round number must be 1, 2 or 3.",
-        },
-        { status: 400 },
-      );
-    }
+    const { eventId, roundNumber, questions } = validation.data;
 
-    // 3. Validate question count.
-    if (
-      !Array.isArray(questions) ||
-      questions.length === 0 ||
-      questions.length > 500
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Import between 1 and 500 questions.",
-        },
-        { status: 400 },
-      );
-    }
-
-    // 4. Authenticate and authorize event access.
+    // 2. Authenticate and authorize event access.
     await requireEventAccess(eventId);
 
-    // 5. Connect database.
+    // 3. Connect database.
     await connectDB();
 
-    // 6. Check event status.
+    // 4. Check event status.
     const event = await Event.findById(eventId);
 
     if (!event || event.status !== "draft") {
@@ -176,7 +261,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 7. Find selected round configuration.
+    // 5. Find selected round configuration.
     const roundConfig = await RoundConfig.findOne({
       eventId,
       roundNumber,
@@ -192,35 +277,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 8. Select the correct MongoDB collection.
-    const QuestionModel = questionModels[roundNumber];
-
-    if (!QuestionModel) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Question model not found.",
-        },
-        { status: 400 },
-      );
-    }
-
-    // 9. Validate every question.
-    const validationErrors: {
-      row: number;
-      errors: string[];
-    }[] = [];
-
-    for (let index = 0; index < questions.length; index++) {
-      const errors = validateQuestion(questions[index]);
-
-      if (errors.length > 0) {
-        validationErrors.push({
-          row: index + 1,
-          errors,
-        });
-      }
-    }
+    // 6. Validate every question.
+    const { validQuestions, validationErrors } = validateQuestions(questions);
 
     if (validationErrors.length > 0) {
       return NextResponse.json(
@@ -233,9 +291,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 10. Check duplicate question numbers in the uploaded file.
-    const questionNumbers = questions.map(
-      (question: ImportQuestion) => question.questionNumber,
+    // 7. Check duplicate question numbers in the uploaded file.
+    const questionNumbers = validQuestions.map(
+      (question) => question.questionNumber,
     );
 
     if (new Set(questionNumbers).size !== questionNumbers.length) {
@@ -248,91 +306,103 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 11. Check existing questions in the selected collection.
-    const existingQuestions = await QuestionModel.find({
+    // 8. Check existing questions in the selected collection.
+    const existingQuestionNumbers = await findExistingQuestionNumbers(
+      roundNumber,
       eventId,
-      questionNumber: {
-        $in: questionNumbers,
-      },
-    })
-      .select("questionNumber")
-      .lean();
+      questionNumbers,
+    );
 
-    if (existingQuestions.length > 0) {
+    if (existingQuestionNumbers.length > 0) {
       return NextResponse.json(
         {
           success: false,
           message: "Some question numbers already exist.",
-          duplicateQuestionNumbers: existingQuestions.map(
-            (question) => question.questionNumber,
-          ),
+          duplicateQuestionNumbers: existingQuestionNumbers,
         },
         { status: 409 },
       );
     }
 
-    // 12. Prepare standardized documents.
-    const documents = questions.map((question: ImportQuestion) => ({
+    // 9. Prepare standardized documents.
+    const documents = validQuestions.map((question) => ({
       eventId: new mongoose.Types.ObjectId(eventId),
+
       roundConfigId: roundConfig._id,
+
       questionNumber: question.questionNumber,
 
       question: {
-        type: "text",
-        text: question.question.text.trim(),
+        type: "text" as const,
+        text: question.question.text,
         image: null,
       },
 
       options: OPTION_KEYS.map((key) => {
-        const option = question.options.find((item) => item.optionKey === key)!;
+        const option = question.options.find((item) => item.optionKey === key);
+
+        if (!option) {
+          throw new Error(`Missing option ${key}.`);
+        }
 
         return {
           optionKey: key,
-          type: "text",
-          text: option.text.trim(),
+          type: "text" as const,
+          text: option.text,
           image: null,
         };
       }),
 
       correctOption: question.correctOption,
-      expectedAnswer: question.expectedAnswer.trim(),
+
+      expectedAnswer: question.expectedAnswer,
+
       marks: question.marks,
-      status: "draft",
+
+      status: "draft" as const,
     }));
 
-    // 13. Insert into the selected round collection.
-    const insertedQuestions = await QuestionModel.insertMany(documents, {
-      ordered: true,
-    });
+    // 10. Insert into the selected round collection.
+    const insertedQuestions = await insertRoundQuestions(
+      roundNumber,
+      documents,
+    );
 
     return NextResponse.json(
       {
         success: true,
         message: `Successfully imported ${insertedQuestions.length} questions into Round ${roundNumber}.`,
         roundNumber,
-        collection: QuestionModel.collection.name,
         importedCount: insertedQuestions.length,
       },
       { status: 201 },
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Excel question import error:", error);
 
-    if (error.message === "UNAUTHORIZED") {
+    const errorMessage = error instanceof Error ? error.message : "";
+
+    if (errorMessage === "UNAUTHORIZED") {
       return NextResponse.json(
-        { success: false, message: "Please log in as an administrator." },
+        {
+          success: false,
+          message: "Please log in as an administrator.",
+        },
         { status: 401 },
       );
     }
 
-    if (error.message === "FORBIDDEN" || error.message === "INVALID_EVENT_ID") {
+    if (errorMessage === "FORBIDDEN" || errorMessage === "INVALID_EVENT_ID") {
       return NextResponse.json(
-        { success: false, message: "You do not have access to this event." },
+        {
+          success: false,
+          message: "You do not have access to this event.",
+        },
         { status: 403 },
       );
     }
 
-    if (error.code === 11000) {
+    if (getErrorCode(error) === 11000) {
       return NextResponse.json(
         {
           success: false,

@@ -11,6 +11,8 @@ import RoundConfig from "@/models/RoundConfig";
 
 import type { QuestionModelName } from "@/models/TeamAssignment";
 
+type RoundNumber = 1 | 2 | 3;
+
 const validModels: QuestionModelName[] = [
   "Round1Question",
   "Round2Question",
@@ -19,12 +21,18 @@ const validModels: QuestionModelName[] = [
 
 function isValidQuestionModel(value: unknown): value is QuestionModelName {
   return (
-    typeof value === "string" &&
-    validModels.includes(value as QuestionModelName)
+    typeof value === "string" && validModels.some((model) => model === value)
   );
 }
 
+function isRoundNumber(value: number | null): value is RoundNumber {
+  return value === 1 || value === 2 || value === 3;
+}
+
+// ==========================================
 // GET ANSWER RECORDS
+// ==========================================
+
 export async function GET(request: NextRequest) {
   try {
     await connectDB();
@@ -47,29 +55,22 @@ export async function GET(request: NextRequest) {
 
     await requireEventAccess(eventId);
 
-    // Mongoose-compatible filter type.
-    const filter: Record<string, any> = {
-      eventId,
-    };
-
-    if (teamId) {
-      if (!mongoose.Types.ObjectId.isValid(teamId)) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "Invalid teamId",
-          },
-          { status: 400 },
-        );
-      }
-
-      filter.teamId = teamId;
+    if (teamId && !mongoose.Types.ObjectId.isValid(teamId)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid teamId",
+        },
+        { status: 400 },
+      );
     }
 
-    if (rawRoundNumber) {
-      const round = parseRoundNumber(rawRoundNumber);
+    let round: RoundNumber | undefined;
 
-      if (round === null) {
+    if (rawRoundNumber) {
+      const parsedRound = parseRoundNumber(rawRoundNumber);
+
+      if (!isRoundNumber(parsedRound)) {
         return NextResponse.json(
           {
             success: false,
@@ -79,8 +80,16 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      filter.roundNumber = round;
+      round = parsedRound;
     }
+
+    const filter = {
+      eventId: new mongoose.Types.ObjectId(eventId),
+
+      ...(teamId ? { teamId: new mongoose.Types.ObjectId(teamId) } : {}),
+
+      ...(round !== undefined ? { roundNumber: round } : {}),
+    };
 
     const answers = await AnswerRecord.find(filter)
       .populate("teamId", "teamName teamCode")
@@ -88,7 +97,8 @@ export async function GET(request: NextRequest) {
         roundNumber: 1,
         createdAt: 1,
       })
-      .lean();
+      .lean()
+      .exec();
 
     return NextResponse.json({
       success: true,
@@ -108,19 +118,33 @@ export async function GET(request: NextRequest) {
   }
 }
 
+// ==========================================
 // CREATE OR RETRIEVE ANSWER RECORD
+// ==========================================
+
 export async function POST(request: NextRequest) {
   try {
     await connectDB();
 
-    const body = await request.json();
+    const body: unknown = await request.json();
 
-    const { eventId, teamId, roundNumber, questionId, questionModel } = body;
+    if (typeof body !== "object" || body === null) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid answer record data",
+        },
+        { status: 400 },
+      );
+    }
+
+    const { eventId, teamId, roundNumber, questionId, questionModel } =
+      body as Record<string, unknown>;
 
     if (
-      !eventId ||
-      !teamId ||
-      !questionId ||
+      typeof eventId !== "string" ||
+      typeof teamId !== "string" ||
+      typeof questionId !== "string" ||
       !isValidQuestionModel(questionModel)
     ) {
       return NextResponse.json(
@@ -146,9 +170,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const round = parseRoundNumber(String(roundNumber));
+    const parsedRound = parseRoundNumber(String(roundNumber));
 
-    if (round === null) {
+    if (!isRoundNumber(parsedRound)) {
       return NextResponse.json(
         {
           success: false,
@@ -158,10 +182,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const round: RoundNumber = parsedRound;
+
     await requireEventAccess(eventId);
 
     const expectedModel: QuestionModelName =
-      `Round${round}Question` as QuestionModelName;
+      round === 1
+        ? "Round1Question"
+        : round === 2
+          ? "Round2Question"
+          : "Round3Question";
 
     if (questionModel !== expectedModel) {
       return NextResponse.json(
@@ -173,8 +203,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const eventObjectId = new mongoose.Types.ObjectId(eventId);
+    const teamObjectId = new mongoose.Types.ObjectId(teamId);
+    const questionObjectId = new mongoose.Types.ObjectId(questionId);
+
     const roundConfig = await RoundConfig.findOne({
-      eventId,
+      eventId: eventObjectId,
       roundNumber: round,
     });
 
@@ -189,13 +223,13 @@ export async function POST(request: NextRequest) {
     }
 
     const assignment = await TeamAssignment.findOne({
-      eventId,
-      teamId,
+      eventId: eventObjectId,
+      teamId: teamObjectId,
       roundNumber: round,
       status: {
         $in: ["assigned", "locked"],
       },
-      "questions.questionId": questionId,
+      "questions.questionId": questionObjectId,
     });
 
     if (!assignment) {
@@ -208,21 +242,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const answerFilter: Record<string, any> = {
-      eventId,
-      teamId,
+    const answerFilter = {
+      eventId: eventObjectId,
+      teamId: teamObjectId,
       roundNumber: round,
-      questionId,
+      questionId: questionObjectId,
     };
 
     const answer = await AnswerRecord.findOneAndUpdate(
       answerFilter,
       {
         $setOnInsert: {
-          eventId,
-          teamId,
+          eventId: eventObjectId,
+          teamId: teamObjectId,
           roundNumber: round,
-          questionId,
+          questionId: questionObjectId,
           questionModel,
           answerStatus: "unanswered",
           awardedMarks: 0,
@@ -234,7 +268,7 @@ export async function POST(request: NextRequest) {
         runValidators: true,
         setDefaultsOnInsert: true,
       },
-    );
+    ).exec();
 
     return NextResponse.json({
       success: true,

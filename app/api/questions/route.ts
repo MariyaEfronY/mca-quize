@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Model } from "mongoose";
 
 import connectDB from "@/lib/mongodb";
 import { requireEventAccess } from "@/lib/auth";
@@ -13,6 +12,8 @@ import { z } from "zod";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+type RoundNumber = 1 | 2 | 3;
+
 const querySchema = z.object({
   eventId: z.string().regex(/^[0-9a-fA-F]{24}$/),
 
@@ -25,12 +26,75 @@ const querySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).default(20),
 });
 
-// Use a common Mongoose model type.
-const questionModels: Record<number, Model<any>> = {
-  1: Round1Question,
-  2: Round2Question,
-  3: Round3Question,
-};
+// ==========================================
+// QUESTION QUERY HELPER
+// ==========================================
+
+async function getQuestions(
+  roundNumber: RoundNumber,
+  eventId: string,
+  status: "draft" | "active" | "archived" | undefined,
+  page: number,
+  limit: number,
+) {
+  const filter = {
+    eventId,
+    ...(status ? { status } : {}),
+  };
+
+  const skip = (page - 1) * limit;
+
+  switch (roundNumber) {
+    case 1: {
+      const [questions, total] = await Promise.all([
+        Round1Question.find(filter)
+          .sort({ questionNumber: 1 })
+          .skip(skip)
+          .limit(limit)
+          .lean()
+          .exec(),
+
+        Round1Question.countDocuments(filter).exec(),
+      ]);
+
+      return { questions, total };
+    }
+
+    case 2: {
+      const [questions, total] = await Promise.all([
+        Round2Question.find(filter)
+          .sort({ questionNumber: 1 })
+          .skip(skip)
+          .limit(limit)
+          .lean()
+          .exec(),
+
+        Round2Question.countDocuments(filter).exec(),
+      ]);
+
+      return { questions, total };
+    }
+
+    case 3: {
+      const [questions, total] = await Promise.all([
+        Round3Question.find(filter)
+          .sort({ questionNumber: 1 })
+          .skip(skip)
+          .limit(limit)
+          .lean()
+          .exec(),
+
+        Round3Question.countDocuments(filter).exec(),
+      ]);
+
+      return { questions, total };
+    }
+  }
+}
+
+// ==========================================
+// GET QUESTIONS
+// ==========================================
 
 export async function GET(request: NextRequest) {
   try {
@@ -57,50 +121,26 @@ export async function GET(request: NextRequest) {
     const { eventId, roundNumber, status, page, limit } = validation.data;
 
     await requireEventAccess(eventId);
+
     await connectDB();
 
-    // Resolve the correct question model.
-    const QuestionModel = questionModels[roundNumber];
-
-    if (!QuestionModel) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Invalid round number",
-        },
-        { status: 400 },
-      );
-    }
-
-    const filter: Record<string, any> = {
+    const result = await getQuestions(
+      roundNumber as RoundNumber,
       eventId,
-    };
-
-    if (status) {
-      filter.status = status;
-    }
-
-    const skip = (page - 1) * limit;
-
-    const [questions, total] = await Promise.all([
-      QuestionModel.find(filter)
-        .sort({ questionNumber: 1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-
-      QuestionModel.countDocuments(filter),
-    ]);
+      status,
+      page,
+      limit,
+    );
 
     return NextResponse.json({
       success: true,
       roundNumber,
-      questions,
+      questions: result.questions,
       pagination: {
         page,
         limit,
-        total,
-        totalPages: Math.ceil(total / limit),
+        total: result.total,
+        totalPages: Math.ceil(result.total / limit),
       },
     });
   } catch (error) {

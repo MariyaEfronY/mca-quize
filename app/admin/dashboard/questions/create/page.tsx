@@ -1,25 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
     ArrowLeft,
     BookOpen,
-    Check,
     CheckCircle2,
     ChevronDown,
     CircleHelp,
-    FileImage,
+    FileSpreadsheet,
     ImagePlus,
     Loader2,
-    Plus,
     Save,
     Trash2,
-    UploadCloud,
     X,
 } from "lucide-react";
 import Link from "next/link";
 import { getEvents, type EventData } from "@/lib/api-client";
-import { FileSpreadsheet } from "lucide-react";
 
 type ContentType = "text" | "image" | "text_image";
 type OptionKey = "A" | "B" | "C" | "D";
@@ -42,6 +38,11 @@ interface OptionForm extends ContentForm {
     optionKey: OptionKey;
 }
 
+interface QuestionSummary {
+    _id?: string;
+    questionNumber?: number;
+}
+
 const OPTION_KEYS: OptionKey[] = ["A", "B", "C", "D"];
 
 const emptyContent = (): ContentForm => ({
@@ -58,13 +59,12 @@ const emptyOptions = (): OptionForm[] =>
     }));
 
 const inputClass =
-    "w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 shadow-sm outline-none transition duration-200 hover:border-slate-400 focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500";
+    "w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-medium text-slate-900 [color-scheme:light] placeholder:text-slate-400 shadow-sm outline-none transition duration-200 hover:border-slate-400 focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500";
 
 const selectClass =
-    "w-full appearance-none rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 shadow-sm outline-none transition hover:border-slate-400 focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100";
+    "w-full appearance-none rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 [color-scheme:light] shadow-sm outline-none transition hover:border-slate-400 focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100";
 
-const labelClass =
-    "mb-2 block text-sm font-semibold text-slate-700";
+const labelClass = "mb-2 block text-sm font-semibold text-slate-700";
 
 function ContentTypeSelector({
     value,
@@ -87,8 +87,8 @@ function ContentTypeSelector({
                     type="button"
                     onClick={() => onChange(type.value)}
                     className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${value === type.value
-                        ? "border-emerald-700 bg-emerald-700 text-white shadow-sm"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-emerald-400 hover:bg-emerald-50"
+                            ? "border-emerald-700 bg-emerald-700 text-white shadow-sm"
+                            : "border-slate-200 bg-white text-slate-600 hover:border-emerald-400 hover:bg-emerald-50"
                         }`}
                 >
                     {type.label}
@@ -198,7 +198,7 @@ function ContentEditor({
     return (
         <div>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <label className={labelClass + " mb-0"}>{title}</label>
+                <label className={`${labelClass} mb-0`}>{title}</label>
 
                 <ContentTypeSelector
                     value={value.type}
@@ -206,8 +206,8 @@ function ContentEditor({
                 />
             </div>
 
-            {(value.type === "text" || value.type === "text_image") && (
-                multiline ? (
+            {(value.type === "text" || value.type === "text_image") &&
+                (multiline ? (
                     <textarea
                         rows={4}
                         value={value.text}
@@ -215,7 +215,7 @@ function ContentEditor({
                             onChange({ ...value, text: event.target.value })
                         }
                         placeholder={`Enter ${title.toLowerCase()}...`}
-                        className={inputClass + " min-h-28 resize-y"}
+                        className={`${inputClass} min-h-28 resize-y`}
                     />
                 ) : (
                     <input
@@ -226,8 +226,7 @@ function ContentEditor({
                         placeholder={`Enter ${title.toLowerCase()}...`}
                         className={inputClass}
                     />
-                )
-            )}
+                ))}
 
             {(value.type === "image" || value.type === "text_image") && (
                 <ImageUploader
@@ -262,7 +261,7 @@ export default function QuestionCreatePage() {
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
 
-    const [existingQuestions, setExistingQuestions] = useState<any[]>([]);
+    const [existingQuestions, setExistingQuestions] = useState<QuestionSummary[]>([]);
 
     const selectedEvent = useMemo(
         () => events.find((event) => event._id === eventId),
@@ -270,33 +269,41 @@ export default function QuestionCreatePage() {
     );
 
     useEffect(() => {
+        let cancelled = false;
+
         async function loadEvents() {
             try {
                 const response = await getEvents();
-                const availableEvents = response.events ?? [];
+                if (cancelled) return;
 
+                const availableEvents = response.events ?? [];
                 setEvents(availableEvents);
 
                 if (availableEvents.length > 0) {
                     setEventId(availableEvents[0]._id);
                 }
             } catch (err) {
+                if (cancelled) return;
                 setError(
                     err instanceof Error ? err.message : "Unable to load events."
                 );
             } finally {
-                setLoadingEvents(false);
+                if (!cancelled) {
+                    setLoadingEvents(false);
+                }
             }
         }
 
-        loadEvents();
+        void loadEvents();
+
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
-    useEffect(() => {
-        if (eventId) loadQuestions();
-    }, [eventId, roundNumber]);
+    const loadQuestions = useCallback(async (isCancelled?: () => boolean) => {
+        if (!eventId || isCancelled?.()) return;
 
-    async function loadQuestions() {
         try {
             const params = new URLSearchParams({
                 eventId,
@@ -314,25 +321,47 @@ export default function QuestionCreatePage() {
                 throw new Error(data.message || "Unable to load questions.");
             }
 
-            const questionsList = data.questions ?? [];
+            if (isCancelled?.()) return;
+
+            const questionsList: QuestionSummary[] = data.questions ?? [];
             setExistingQuestions(questionsList);
 
             const nextNumber =
                 questionsList.reduce(
-                    (max: number, item: any) =>
-                        Math.max(max, item.questionNumber ?? 0),
+                    (max, item) => Math.max(max, item.questionNumber ?? 0),
                     0
                 ) + 1;
 
             setQuestionNumber(nextNumber);
         } catch (err) {
+            if (isCancelled?.()) return;
             setError(
                 err instanceof Error ? err.message : "Unable to load questions."
             );
         }
-    }
+    }, [eventId, roundNumber]);
+
+    useEffect(() => {
+        if (!eventId) return;
+
+        let cancelled = false;
+
+        const timer = window.setTimeout(() => {
+            void loadQuestions(() => cancelled);
+        }, 0);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [eventId, loadQuestions]);
 
     function resetForm() {
+        if (question.preview) URL.revokeObjectURL(question.preview);
+        options.forEach((opt) => {
+            if (opt.preview) URL.revokeObjectURL(opt.preview);
+        });
+
         setQuestion(emptyContent());
         setOptions(emptyOptions());
         setCorrectOption("A");
@@ -348,10 +377,7 @@ export default function QuestionCreatePage() {
         setQuestionNumber(nextNumber);
     }
 
-    async function uploadImage(
-        file: File,
-        targetKey: string
-    ): Promise<QuestionMedia> {
+    async function uploadImage(file: File): Promise<QuestionMedia> {
         const allowedTypes = [
             "image/jpeg",
             "image/png",
@@ -426,30 +452,28 @@ export default function QuestionCreatePage() {
         target: "question" | "option",
         index?: number
     ) {
-        const targetKey =
-            target === "question" ? "question" : `option-${index}`;
+        const targetKey = target === "question" ? "question" : `option-${index}`;
 
         try {
             setUploadingKey(targetKey);
             setError("");
             setSuccess("");
 
-            const media = await uploadImage(file, targetKey);
+            const media = await uploadImage(file);
             const preview = URL.createObjectURL(file);
 
             if (target === "question") {
-                setQuestion((previous) => ({
-                    ...previous,
-                    image: media,
-                    preview,
-                }));
+                setQuestion((previous) => {
+                    if (previous.preview) URL.revokeObjectURL(previous.preview);
+                    return { ...previous, image: media, preview };
+                });
             } else if (index !== undefined) {
                 setOptions((previous) =>
-                    previous.map((option, optionIndex) =>
-                        optionIndex === index
-                            ? { ...option, image: media, preview }
-                            : option
-                    )
+                    previous.map((option, optionIndex) => {
+                        if (optionIndex !== index) return option;
+                        if (option.preview) URL.revokeObjectURL(option.preview);
+                        return { ...option, image: media, preview };
+                    })
                 );
             }
 
@@ -463,15 +487,10 @@ export default function QuestionCreatePage() {
         }
     }
 
-    function updateOption(
-        index: number,
-        changes: Partial<OptionForm>
-    ) {
+    function updateOption(index: number, changes: Partial<OptionForm>) {
         setOptions((previous) =>
             previous.map((option, currentIndex) =>
-                currentIndex === index
-                    ? { ...option, ...changes }
-                    : option
+                currentIndex === index ? { ...option, ...changes } : option
             )
         );
     }
@@ -526,7 +545,6 @@ export default function QuestionCreatePage() {
         setSuccess("");
 
         const validationError = validateForm();
-
         if (validationError) {
             setError(validationError);
             return;
@@ -536,20 +554,17 @@ export default function QuestionCreatePage() {
             eventId,
             roundConfigId: undefined,
             questionNumber,
-
             question: {
                 type: question.type,
                 text: question.text.trim(),
                 image: question.image,
             },
-
             options: options.map((option) => ({
                 optionKey: option.optionKey,
                 type: option.type,
                 text: option.text.trim(),
                 image: option.image,
             })),
-
             correctOption,
             expectedAnswer: expectedAnswer.trim(),
             marks,
@@ -559,14 +574,11 @@ export default function QuestionCreatePage() {
         try {
             setSaving(true);
 
-            const response = await fetch(
-                `/api/questions/round-${roundNumber}`,
-                {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload),
-                }
-            );
+            const response = await fetch(`/api/questions/round-${roundNumber}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
 
             const data = await response.json();
 
@@ -593,9 +605,8 @@ export default function QuestionCreatePage() {
     }
 
     return (
-        <div className="min-h-screen bg-slate-100 px-4 py-6 text-slate-900 sm:px-6 lg:px-8">
+        <div className="min-h-screen bg-slate-100 px-4 py-6 text-slate-900 [color-scheme:light] sm:px-6 lg:px-8">
             <div className="mx-auto max-w-7xl">
-
                 {/* HEADER */}
                 <div className="mb-7 flex flex-col justify-between gap-4 md:flex-row md:items-center">
                     <div>
@@ -635,8 +646,9 @@ export default function QuestionCreatePage() {
                         </div>
                     </div>
                 </div>
-                <div className="mb-6 grid gap-4 md:grid-cols-2">
 
+                {/* MODE SWITCH */}
+                <div className="mb-6 grid gap-4 md:grid-cols-2">
                     <Link
                         href="/admin/dashboard/question-import"
                         className="group rounded-2xl border-2 border-slate-200 bg-white p-5 transition hover:border-emerald-600 hover:bg-emerald-50"
@@ -673,8 +685,8 @@ export default function QuestionCreatePage() {
                             </div>
                         </div>
                     </div>
-
                 </div>
+
                 {/* EVENT AND ROUND SELECTION */}
                 <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                     <div className="mb-5 flex items-center gap-2">
@@ -695,12 +707,16 @@ export default function QuestionCreatePage() {
                                     disabled={loadingEvents}
                                     className={selectClass}
                                 >
-                                    <option value="">
+                                    <option value="" className="bg-white text-slate-900">
                                         {loadingEvents ? "Loading events..." : "Choose an event"}
                                     </option>
 
                                     {events.map((event) => (
-                                        <option key={event._id} value={event._id}>
+                                        <option
+                                            key={event._id}
+                                            value={event._id}
+                                            className="bg-white text-slate-900"
+                                        >
                                             {event.eventName}
                                         </option>
                                     ))}
@@ -720,8 +736,8 @@ export default function QuestionCreatePage() {
                                         key={round}
                                         onClick={() => setRoundNumber(round)}
                                         className={`rounded-xl border px-3 py-3 text-sm font-bold transition ${roundNumber === round
-                                            ? "border-emerald-700 bg-emerald-700 text-white shadow-md shadow-emerald-900/10"
-                                            : "border-slate-200 bg-white text-slate-600 hover:border-emerald-400 hover:bg-emerald-50"
+                                                ? "border-emerald-700 bg-emerald-700 text-white shadow-md shadow-emerald-900/10"
+                                                : "border-slate-200 bg-white text-slate-600 hover:border-emerald-400 hover:bg-emerald-50"
                                             }`}
                                     >
                                         Round {round}
@@ -778,7 +794,6 @@ export default function QuestionCreatePage() {
                 )}
 
                 <form onSubmit={handleSubmit} className="space-y-6">
-
                     {/* QUESTION CONTENT */}
                     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 sm:px-6">
@@ -830,15 +845,16 @@ export default function QuestionCreatePage() {
                                 value={question}
                                 onChange={setQuestion}
                                 onImageUpload={(file) =>
-                                    handleImageUpload(file, "question")
+                                    void handleImageUpload(file, "question")
                                 }
                                 uploading={uploadingKey === "question"}
                                 onRemoveImage={() =>
-                                    setQuestion((previous) => ({
-                                        ...previous,
-                                        image: null,
-                                        preview: "",
-                                    }))
+                                    setQuestion((previous) => {
+                                        if (previous.preview) {
+                                            URL.revokeObjectURL(previous.preview);
+                                        }
+                                        return { ...previous, image: null, preview: "" };
+                                    })
                                 }
                                 multiline
                             />
@@ -859,43 +875,20 @@ export default function QuestionCreatePage() {
                             </p>
                         </div>
 
-                        <div className="grid gap-4 p-5 sm:grid-cols-2 sm:p-6">
+                        <div className="grid gap-5 p-5 sm:p-6 md:grid-cols-2">
                             {options.map((option, index) => (
                                 <div
                                     key={option.optionKey}
-                                    className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 transition hover:border-emerald-200 hover:bg-white"
+                                    className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4"
                                 >
-                                    <div className="mb-4 flex items-center justify-between">
-                                        <div className="flex items-center gap-3">
-                                            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-sm font-bold text-white">
-                                                {option.optionKey}
-                                            </div>
-                                            <div>
-                                                <h3 className="text-sm font-bold text-slate-900">
-                                                    Option {option.optionKey}
-                                                </h3>
-                                                <p className="text-xs text-slate-500">
-                                                    Answer choice
-                                                </p>
-                                            </div>
-                                        </div>
-
-                                        {correctOption === option.optionKey && (
-                                            <span className="flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800">
-                                                <Check size={13} />
-                                                Correct
-                                            </span>
-                                        )}
-                                    </div>
-
                                     <ContentEditor
-                                        title={`Option ${option.optionKey} content`}
+                                        title={`Option ${option.optionKey}`}
                                         value={option}
-                                        onChange={(value) =>
-                                            updateOption(index, value)
+                                        onChange={(updated) =>
+                                            updateOption(index, updated)
                                         }
                                         onImageUpload={(file) =>
-                                            handleImageUpload(file, "option", index)
+                                            void handleImageUpload(file, "option", index)
                                         }
                                         uploading={uploadingKey === `option-${index}`}
                                         onRemoveImage={() =>
@@ -910,30 +903,29 @@ export default function QuestionCreatePage() {
                         </div>
                     </section>
 
-                    {/* ANSWER CONFIGURATION */}
+                    {/* ANSWER KEY */}
                     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                         <div className="border-b border-slate-100 px-5 py-4 sm:px-6">
                             <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
                                 Section 03
                             </p>
                             <h2 className="mt-1 text-lg font-bold text-slate-900">
-                                Correct Answer Configuration
+                                Answer Key & Evaluation
                             </h2>
                         </div>
 
-                        <div className="grid gap-5 p-5 sm:grid-cols-2 sm:p-6">
+                        <div className="grid gap-5 p-5 sm:p-6 md:grid-cols-2">
                             <div>
                                 <label className={labelClass}>Correct Option</label>
-
                                 <div className="grid grid-cols-4 gap-2">
                                     {OPTION_KEYS.map((key) => (
                                         <button
-                                            type="button"
                                             key={key}
+                                            type="button"
                                             onClick={() => setCorrectOption(key)}
                                             className={`rounded-xl border py-3 text-sm font-bold transition ${correctOption === key
-                                                ? "border-emerald-700 bg-emerald-700 text-white"
-                                                : "border-slate-200 bg-white text-slate-600 hover:border-emerald-400"
+                                                    ? "border-emerald-700 bg-emerald-700 text-white"
+                                                    : "border-slate-200 bg-white text-slate-700 hover:border-emerald-400"
                                                 }`}
                                         >
                                             {key}
@@ -949,39 +941,34 @@ export default function QuestionCreatePage() {
                                     onChange={(event) =>
                                         setExpectedAnswer(event.target.value)
                                     }
-                                    placeholder="Enter the expected answer"
+                                    placeholder="e.g. Option B or full explanation"
                                     className={inputClass}
                                 />
-                                <p className="mt-2 text-xs text-slate-500">
-                                    Used as the reference answer for this question.
-                                </p>
                             </div>
                         </div>
                     </section>
 
-                    {/* ACTIONS */}
-                    <div className="flex flex-col-reverse justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:p-5">
+                    {/* SUBMIT */}
+                    <div className="flex flex-wrap items-center justify-end gap-3">
                         <button
                             type="button"
                             onClick={resetForm}
                             disabled={saving || Boolean(uploadingKey)}
-                            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                            className="rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
                         >
-                            <X size={17} />
                             Reset Form
                         </button>
 
                         <button
                             type="submit"
-                            disabled={saving || Boolean(uploadingKey) || !eventId}
-                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-7 py-3 text-sm font-bold text-white shadow-lg shadow-emerald-900/10 transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                            disabled={saving || Boolean(uploadingKey)}
+                            className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:opacity-50"
                         >
                             {saving ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
+                                <Loader2 size={17} className="animate-spin" />
                             ) : (
                                 <Save size={17} />
                             )}
-
                             {saving ? "Saving Question..." : "Save Question"}
                         </button>
                     </div>
